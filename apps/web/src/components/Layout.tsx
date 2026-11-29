@@ -96,18 +96,20 @@ const Layout = () => {
     }`;
 
   return (
-    <div className="h-screen bg-surface flex overflow-hidden">
+    // fixed inset-0, not h-screen: on the installed iOS app 100vh also counts the status bar, which
+    // pushed the end of the sidebar and of the page below the screen.
+    <div className="fixed inset-0 bg-surface flex overflow-hidden">
       {/* Sidebar */}
       <aside
         aria-label={t.landingNavAriaLabel || "Navegação principal"}
         className={`
-          fixed inset-y-0 left-0 z-50 bg-surface-elevated border-r border-line-subtle transform transition-[transform,width] duration-300 ease-in-out h-screen
+          fixed inset-y-0 left-0 z-50 bg-surface-elevated border-r border-line-subtle transform transition-[transform,width] duration-300 ease-in-out
           ${sidebarCollapsed ? 'w-20' : 'w-64'}
           xl:translate-x-0
           ${sidebarOpen ? "translate-x-0 shadow-floating" : "-translate-x-full"}
         `}
       >
-        <div className="flex flex-col h-screen">
+        <div className="flex flex-col h-full">
           {/* Logo */}
           <div className={`flex items-center justify-between h-16 flex-shrink-0 ${sidebarCollapsed ? 'px-3' : 'px-5'}`}>
             <Link
@@ -214,7 +216,7 @@ const Layout = () => {
       {/* Main Content */}
       <div className={`flex-1 flex flex-col overflow-hidden transition-[margin] duration-300 ${sidebarCollapsed ? 'xl:ml-20' : 'xl:ml-64'}`}>
         {/* Top bar: menu on phones, notifications everywhere */}
-        <header className="relative z-30 bg-surface/80 backdrop-blur-md border-b border-line-subtle xl:border-transparent flex-shrink-0">
+        <header className="relative z-30 bg-surface border-b border-line-subtle xl:border-transparent flex-shrink-0">
           <div className="flex items-center justify-between h-14 px-3 xl:px-6">
             <button
               onClick={() => setSidebarOpen(true)}
@@ -248,8 +250,8 @@ const Layout = () => {
         )}
 
         {/* Page Content */}
-        <main id="main-content" className="flex-1 overflow-y-auto" role="main">
-          <div className="max-w-7xl mx-auto pt-4 pb-28 xl:py-8 px-4 sm:px-6 xl:px-8">
+        <main id="main-content" className="flex-1 min-h-0 overflow-y-auto overscroll-contain" role="main">
+          <div className="max-w-7xl mx-auto pt-4 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] xl:py-8 px-4 sm:px-6 xl:px-8">
             <Outlet />
           </div>
         </main>

@@ -7,24 +7,24 @@ import { DashboardWidgetConfig } from '../components/DashboardWidgetConfig';
 import { useDashboardPreferences } from '../hooks/useDashboardPreferences';
 import { WidgetId } from '../types';
 import { QuickActionButton } from '../components/QuickActionButton';
-import { PageHeader } from '../components/PageHeader';
 import {
   startOfMonth,
   addMonths,
   subMonths,
-  startOfYear,
-  startOfQuarter,
   format,
 } from 'date-fns';
-import { Plus, Minus, Settings } from 'lucide-react';
+import { Plus, Minus, RotateCcw, Settings } from 'lucide-react';
 import { TransactionType } from '../lib/enums';
 import { useDemoBlur } from '../context/DemoBlurContext';
 import {
   SummaryCards,
   BudgetAlerts,
+  SpendingHeatmapWidget,
 } from '../components/widgets';
-import { PositionPanel } from '../components/dashboard/PositionPanel';
-import { DashboardFilters, DashboardWidgetsRenderer } from '../components/dashboard';
+import { HomeOverview } from '../components/dashboard/HomeOverview';
+import { MonthPosition, PositionPanel } from '../components/dashboard/PositionPanel';
+import { DashboardWidgetsRenderer } from '../components/dashboard';
+import { MonthNavigator } from '../components/shared';
 import {
   useDashboardData,
   useDashboardForecast,
@@ -40,7 +40,7 @@ import { useCommandMenu } from '../context/CommandMenuContext';
 
 const Dashboard = () => {
   const { loading } = useTransactions();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const navigate = useNavigate();
   const { isBlurred } = useDemoBlur();
   const {
@@ -120,7 +120,6 @@ const Dashboard = () => {
 
   const [selectedMonth, setSelectedMonth] = useState<Date>(getInitialMonth);
   const [isConfigOpen, setIsConfigOpen] = useState(false);
-  const [periodFilter, setPeriodFilter] = useState<'thisMonth' | 'lastMonth' | 'thisQuarter' | 'thisYear' | 'custom'>('thisMonth');
 
   // Salvar mês selecionado no localStorage
   useEffect(() => {
@@ -209,36 +208,6 @@ const Dashboard = () => {
     }, 200);
   };
 
-  // Handler para voltar ao mês atual
-  const handleBackToCurrentMonth = () => {
-    setSelectedMonth(currentMonth);
-    setPeriodFilter('thisMonth');
-  };
-
-  // Handlers para filtros rápidos
-  const handlePeriodFilter = (period: 'thisMonth' | 'lastMonth' | 'thisQuarter' | 'thisYear') => {
-    setPeriodFilter(period);
-    let targetMonth = currentMonth;
-    
-    switch (period) {
-      case 'thisMonth':
-        targetMonth = currentMonth;
-        break;
-      case 'lastMonth':
-        targetMonth = subMonths(currentMonth, 1);
-        break;
-      case 'thisQuarter':
-        targetMonth = startOfQuarter(new Date());
-        break;
-      case 'thisYear':
-        targetMonth = startOfYear(new Date());
-        break;
-    }
-    
-    setSelectedMonth(startOfMonth(targetMonth));
-  };
-
-
   const renderWidget = (widgetId: WidgetId) => {
     return (
       <DashboardWidgetsRenderer
@@ -275,73 +244,75 @@ const Dashboard = () => {
 
   return (
     <div className="max-w-7xl mx-auto" role="main" aria-label={t.dashboard}>
-      <div className="mb-3 sm:mb-6 flex flex-col gap-2 sm:gap-4">
-        <PageHeader
-          title={t.tabHome}
-          description={t.overview}
-        >
-          <QuickActionButton
-            icon={Plus}
-            label={t.income}
-            onClick={handleQuickAddIncome}
-            variant="success"
-          />
-          <QuickActionButton
-            icon={Minus}
-            label={t.expense}
-            onClick={handleQuickAddExpense}
-            variant="danger"
-          />
+      <h1 className="sr-only">{t.tabHome}</h1>
+
+      {/* 1. Today: balance, accounts, cards, what is due and what comes in */}
+      <section aria-label="Hoje">
+        <HomeOverview />
+      </section>
+
+      {/* 2. The month: when the money was spent and how the month adds up */}
+      <section className="mt-8" aria-label={t.financialSummary}>
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="text-xl text-content">Seu mês</h2>
+          <div className="flex items-center gap-2">
+            {!isCurrentMonth && (
+              <button
+                type="button"
+                onClick={() => setSelectedMonth(currentMonth)}
+                className="inline-flex h-10 w-10 items-center justify-center rounded-full text-content-secondary transition-colors hover:bg-surface-sunken hover:text-content"
+                aria-label={t.backToCurrentMonth}
+                title={t.backToCurrentMonth}
+              >
+                <RotateCcw className="h-[18px] w-[18px]" aria-hidden="true" />
+              </button>
+            )}
+            <MonthNavigator selectedMonth={selectedMonth} onMonthChange={(m) => setSelectedMonth(startOfMonth(m))} locale={locale} />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <SpendingHeatmapWidget selectedMonth={selectedMonth} showNavigation={false} />
+          <div className="space-y-4">
+            <SummaryCards
+              totalIncome={totalIncome}
+              totalExpense={totalExpense}
+              loading={loading || preferencesLoading}
+              blurNumbers={isBlurred}
+              incomeChange={incomeChange}
+              expenseChange={expenseChange}
+              onIncomeClick={() => navigate('/app/transactions?type=INCOME')}
+              onExpenseClick={() => navigate('/app/transactions?type=EXPENSE')}
+            />
+            <MonthPosition month={format(selectedMonth, 'yyyy-MM')} />
+            <div className="grid grid-cols-2 gap-2">
+              <QuickActionButton icon={Plus} label={t.income} onClick={handleQuickAddIncome} variant="success" />
+              <QuickActionButton icon={Minus} label={t.expense} onClick={handleQuickAddExpense} variant="danger" />
+            </div>
+          </div>
+        </div>
+        <div className="mt-4">
+          <BudgetAlerts budgetAlerts={budgetAlerts} blurNumbers={isBlurred} />
+        </div>
+      </section>
+
+      {/* 3. Longer view and the optional cards */}
+      <section className="mt-8" aria-label="Visão geral">
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <h2 className="text-xl text-content">Visão geral</h2>
           <button
+            type="button"
             onClick={() => setIsConfigOpen(true)}
-            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-surface-elevated text-content-secondary hover:bg-surface-sunken hover:text-content transition-colors"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-lg border border-line bg-surface-elevated text-content-secondary transition-colors hover:bg-surface-sunken hover:text-content"
             aria-label={t.configureWidgets}
+            title={t.configureWidgets}
           >
             <Settings className="h-[18px] w-[18px]" aria-hidden="true" />
           </button>
-        </PageHeader>
-
-        {/* Filtros rápidos e seletor de mês */}
-        <DashboardFilters
-          selectedMonth={selectedMonth}
-          periodFilter={periodFilter}
-          onMonthChange={(date) => {
-            setSelectedMonth(startOfMonth(date));
-            setPeriodFilter('custom');
-          }}
-          onPeriodFilter={handlePeriodFilter}
-          onBackToCurrentMonth={handleBackToCurrentMonth}
-          isCurrentMonth={isCurrentMonth}
-          t={t}
-        />
-      </div>
-
-      <BudgetAlerts budgetAlerts={budgetAlerts} blurNumbers={isBlurred} />
-
-      <section className="mb-6 sm:mb-8" aria-label="Posição">
-        <PositionPanel month={format(selectedMonth, 'yyyy-MM')} />
+        </div>
+        <PositionPanel />
       </section>
 
-      <section 
-        key={selectedMonth.toString()} 
-        className="mb-6 sm:mb-8 dashboard-fade-in"
-        aria-label={t.financialSummary}
-      >
-        <SummaryCards
-          totalIncome={totalIncome}
-          totalExpense={totalExpense}
-          totalAvailableBalance={totalAvailableBalance}
-          loading={loading || preferencesLoading}
-          blurNumbers={isBlurred}
-          incomeChange={incomeChange}
-          expenseChange={expenseChange}
-          balanceChange={balanceChange}
-          onIncomeClick={() => navigate('/app/transactions?type=INCOME')}
-          onExpenseClick={() => navigate('/app/transactions?type=EXPENSE')}
-        />
-      </section>
-
-      <section key={`widgets-${selectedMonth.toString()}`} className="widget-transition dashboard-fade-in space-y-4 sm:space-y-6 lg:space-y-8" aria-label={t.dashboardWidgets}>
+      <section key={`widgets-${selectedMonth.toString()}`} className="widget-transition dashboard-fade-in mt-4 space-y-4" aria-label={t.dashboardWidgets}>
         {orderedWidgets
           .filter(widget => widget.enabled)
           .map((widget) => (

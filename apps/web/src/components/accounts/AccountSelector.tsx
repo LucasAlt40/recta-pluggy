@@ -26,7 +26,7 @@ export const AccountSelector = ({
 }: AccountSelectorProps) => {
   return (
     // Carousel of account cards, like the app's Home and Cards screens.
-    <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-3 pt-1 scrollbar-hide sm:mx-0 sm:px-1">
+    <div className="-mx-4 !-mb-5 flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4 pb-8 pt-2 scrollbar-hide sm:mx-0 sm:scroll-px-1 sm:px-1">
       {accounts.map((account) => {
         const balances = getAccountBalance(account);
         const isSelected = selectedAccountId === account.id;

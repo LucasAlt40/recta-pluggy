@@ -310,7 +310,7 @@ const Assets = () => {
           />
         ) : (
           <>
-            <div className="flex items-baseline justify-between">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3">
               <p className="text-sm text-content-secondary">Total no patrimônio</p>
               <MoneyText value={total} size="lg" />
             </div>
@@ -321,7 +321,7 @@ const Assets = () => {
                 const previous = a.valuations[1];
                 const f = a.financing;
                 return (
-                  <li key={a.id} className={`flex items-center justify-between gap-3 py-3 ${a.includeInNetWorth ? '' : 'opacity-60'}`}>
+                  <li key={a.id} className={`flex flex-col gap-2 py-4 sm:flex-row sm:items-center sm:justify-between sm:gap-3 sm:py-3 ${a.includeInNetWorth ? '' : 'opacity-60'}`}>
                     <div className="flex min-w-0 items-center gap-3">
                       <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-surface-sunken">
                         <Icon className="h-5 w-5 text-content-secondary" aria-hidden="true" />
@@ -347,8 +347,8 @@ const Assets = () => {
                         )}
                       </div>
                     </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <MoneyText value={a.kind === 'DEBT' ? -a.value : a.value} size="md" />
+                    <div className="flex shrink-0 items-center gap-1 ps-[52px] sm:ps-0">
+                      <MoneyText value={a.kind === 'DEBT' ? -a.value : a.value} size="md" className="me-auto sm:me-0" />
                       {!f && <IconButton icon={TrendingUp} label="Atualizar valor" variant="ghost" onClick={() => setValuing(a)} />}
                       <IconButton
                         icon={Pencil}

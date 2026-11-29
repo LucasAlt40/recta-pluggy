@@ -118,7 +118,7 @@ export const TransactionItem = ({
           )}
           <span className="truncate">
             {processing && <span className="font-medium text-info sm:hidden">Processando · </span>}
-            {[account?.name, categoryDisplay].filter(Boolean).join(' · ')}
+            {[statementAccountId ? null : account?.name, categoryDisplay].filter(Boolean).join(' · ')}
           </span>
           {transaction.isFamily && (
             <span title="Gasto da família" className="inline-flex shrink-0 items-center gap-0.5 font-medium text-brand">

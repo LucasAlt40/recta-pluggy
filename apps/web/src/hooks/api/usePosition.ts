@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../../utils/api';
 import { useAuth } from '../../context/AuthContext';
 
@@ -97,6 +97,8 @@ export function usePosition(month: string) {
     queryKey: ['dashboard', 'position', month],
     queryFn: async () => (await apiClient.get<Position>('/dashboard/position', { month })).data!,
     enabled: !!currentUser,
+    // Changing the month keeps the cards on screen instead of flashing skeletons.
+    placeholderData: keepPreviousData,
   });
 }
 

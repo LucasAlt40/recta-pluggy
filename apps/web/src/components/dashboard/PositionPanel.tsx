@@ -1,12 +1,12 @@
 /**
- * Where the owner stands (M8): net worth, the month by accrual and by cash, bills to pay,
- * installments ahead and how fresh each bank's data is. All numbers come from the server.
+ * Where the owner stands (M8): net worth, the month by accrual and by cash, the projection,
+ * installments ahead and how fresh each bank's data is. Bills to pay are in HomeOverview. All numbers come from the server.
  */
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale/pt-BR';
-import { AlertTriangle, Car, CheckCircle2, ChevronDown, CreditCard, Landmark, RefreshCw, Users } from 'lucide-react';
+import { AlertTriangle, Car, CheckCircle2, ChevronDown, Landmark, RefreshCw, Users } from 'lucide-react';
 import { Badge, Card, MoneyText, Skeleton } from '../ui';
 import { parseDateFromAPI } from '../../utils/format';
 import { usePosition, type AssetGroup, type ConnectionFreshness, type Position } from '../../hooks/api/usePosition';
@@ -95,8 +95,9 @@ function NetWorthCard({ data }: { data: Position }) {
   );
 }
 
-function MonthCard({ data }: { data: Position }) {
-  const { accrual, cash, month } = data.month;
+/** Cash view of the month. The accrual one (purchases on their day) is the income/expense card next to it. */
+function CashCard({ data }: { data: Position }) {
+  const { cash } = data.month;
   const avg = data.historicalAverage;
   const Row = ({ label, value, strong }: { label: string; value: number; strong?: boolean }) => (
     <li className={`flex justify-between gap-3 ${strong ? 'border-t border-line-subtle pt-1.5 font-semibold text-content' : 'text-content-secondary'}`}>
@@ -106,82 +107,23 @@ function MonthCard({ data }: { data: Position }) {
   );
   return (
     <Card padding="lg">
-      <p className="text-sm font-medium text-content-secondary">{format(parseDateFromAPI(`${month}-01`), "MMMM 'de' yyyy", { locale: ptBR })}</p>
-      <div className="mt-3 grid grid-cols-1 gap-5 sm:grid-cols-2">
-        <div>
-          <p className="text-[15px] font-semibold text-content">Competência</p>
-          <p className="text-[12px] text-content-tertiary">Gastos no dia da compra, cartão incluído</p>
-          <ul className="mt-2 space-y-1.5 text-[14px]">
-            <Row label="Receitas" value={accrual.income} />
-            <Row label="Despesas" value={-accrual.expenses} />
-            <Row label="Resultado" value={accrual.result} strong />
-          </ul>
-        </div>
-        <div>
-          <p className="text-[15px] font-semibold text-content">Caixa</p>
-          <p className="text-[12px] text-content-tertiary">O que entrou e saiu das contas</p>
-          <ul className="mt-2 space-y-1.5 text-[14px]">
-            <Row label="Entradas" value={cash.inflow} />
-            <Row label="Saídas" value={-cash.outflow} />
-            <Row label="Resultado" value={cash.result} strong />
-          </ul>
-          {cash.cardBillsPaid > 0 && (
-            <p className="mt-1.5 text-[12px] text-content-tertiary">
-              Das saídas, <MoneyText value={cash.cardBillsPaid} size="sm" className="!text-[12px] font-medium" /> foram faturas de cartão.
-            </p>
-          )}
-        </div>
-      </div>
-      {avg && (
-        <p className="mt-4 text-[12px] text-content-tertiary">
-          Média dos {avg.months} meses anteriores: receitas <MoneyText value={avg.income} size="sm" className="!text-[12px]" /> · despesas{' '}
-          <MoneyText value={avg.expense} size="sm" className="!text-[12px]" />
+      <p className="text-[15px] font-semibold text-content">Caixa</p>
+      <p className="text-[12px] text-content-tertiary">O que entrou e saiu das contas</p>
+      <ul className="mt-2 space-y-1.5 text-[14px]">
+        <Row label="Entradas" value={cash.inflow} />
+        <Row label="Saídas" value={-cash.outflow} />
+        <Row label="Resultado" value={cash.result} strong />
+      </ul>
+      {cash.cardBillsPaid > 0 && (
+        <p className="mt-1.5 text-[12px] text-content-tertiary">
+          Das saídas, <MoneyText value={cash.cardBillsPaid} size="sm" className="!text-[12px] font-medium" /> foram faturas de cartão.
         </p>
       )}
-    </Card>
-  );
-}
-
-function BillsCard({ data }: { data: Position }) {
-  const bills = data.upcomingBills;
-  const total = bills.filter((b) => !b.noBillData).reduce((s, b) => s + b.total, 0);
-  return (
-    <Card padding="lg">
-      <div className="flex items-baseline justify-between gap-3">
-        <p className="text-[15px] font-semibold text-content">Próximas faturas</p>
-        {bills.length > 0 && <MoneyText value={total} size="sm" />}
-      </div>
-      {bills.length === 0 ? (
-        <p className="mt-3 flex items-center gap-2 text-sm text-content-secondary">
-          <CheckCircle2 className="h-4 w-4 text-positive" aria-hidden="true" /> Nada a pagar agora.
+      {avg && (
+        <p className="mt-4 text-[12px] text-content-tertiary">
+          {avg.months === 1 ? 'Média de 1 mês anterior' : `Média dos ${avg.months} meses anteriores`}: receitas <MoneyText value={avg.income} size="sm" className="!text-[12px]" /> · despesas{' '}
+          <MoneyText value={avg.expense} size="sm" className="!text-[12px]" />
         </p>
-      ) : (
-        <ul className="mt-2 divide-y divide-line-subtle">
-          {bills.map((b) => (
-            <li key={b.billId}>
-              <Link to="/app/credit-cards" className="flex items-center justify-between gap-3 py-2 hover:opacity-80">
-                <div className="min-w-0">
-                  <p className="flex items-center gap-1.5 truncate text-[14px] font-medium text-content">
-                    <CreditCard className="h-3.5 w-3.5 shrink-0 text-content-tertiary" aria-hidden="true" />
-                    <span className="truncate">{b.accountName}</span>
-                  </p>
-                  {b.noBillData ? (
-                    <p className="text-[12px] text-content-secondary">Dívida total · o banco não informa a fatura</p>
-                  ) : (
-                  <p className="text-[12px] text-content-secondary">
-                    Vence {dayMonth(b.dueDate)}
-                    {b.status === 'OVERDUE' ? ' · ' : ''}
-                    {b.status === 'OVERDUE' && <span className="font-medium text-negative">atrasada</span>}
-                    {b.status === 'PARTIAL' ? ' · paga em parte' : ''}
-                    {b.isClosed ? ' · fechada' : ' · aberta'}
-                  </p>
-                  )}
-                </div>
-                <MoneyText value={b.total} size="sm" className="shrink-0" />
-              </Link>
-            </li>
-          ))}
-        </ul>
       )}
     </Card>
   );
@@ -266,16 +208,6 @@ function ProjectionCard() {
         </div>
       </div>
       <BalanceLine days={p.days} />
-      {p.incomeGap && (
-        <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-warning/10 px-3 py-2 text-[13px] text-content">
-          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
-          <span>
-            A previsão só tem {p.incomeGap.expectedIncome.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} de receita no próximo mês, mas a média dos
-            últimos meses foi {p.incomeGap.averageIncome.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}. Se o salário mudou, cadastre-o em{' '}
-            <Link to="/app/recurring" className="font-medium text-brand hover:underline">Lançamentos previstos</Link>.
-          </span>
-        </p>
-      )}
       <ul className="mt-3 divide-y divide-line-subtle text-[13px]">
         {events.map((e, i) => (
           <li key={`${e.date}-${i}`} className="flex items-center justify-between gap-3 py-1.5">
@@ -310,11 +242,13 @@ function FinancingCard({ data }: { data: Position }) {
           const n = f.next;
           return (
             <li key={f.id} className="py-3">
-              <div className="flex items-start justify-between gap-3">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
                 <div className="min-w-0">
                   <p className="flex flex-wrap items-center gap-2 text-[15px] font-medium text-content">
-                    <Car className="h-4 w-4 text-content-tertiary" aria-hidden="true" />
-                    {f.name}
+                    <span>
+                      <Car className="me-2 inline h-4 w-4 align-[-2px] text-content-tertiary" aria-hidden="true" />
+                      {f.name}
+                    </span>
                     {n?.state === 'DUE_TODAY' && <Badge tone="warning">Vence hoje</Badge>}
                     {n?.state === 'OVERDUE' && <Badge tone="negative" icon={AlertTriangle}>Atrasada {plural(n.daysLate, 'dia', 'dias')}</Badge>}
                     {!n && <Badge tone="positive" icon={CheckCircle2}>Quitado</Badge>}
@@ -326,7 +260,7 @@ function FinancingCard({ data }: { data: Position }) {
                   )}
                 </div>
                 {n && (
-                  <div className="shrink-0 text-right">
+                  <div className="shrink-0 sm:text-right">
                     <MoneyText value={n.amountDue} size="md" />
                     {n.lateCharges > 0 && (
                       <p className="text-[12px] text-negative">
@@ -390,9 +324,17 @@ function ConnectionsStrip({ data }: { data: Position }) {
   );
 }
 
-export function PositionPanel({ month }: { month: string }) {
+/** The month by cash (follows the month picker). */
+export function MonthPosition({ month }: { month: string }) {
   const { data, isLoading } = usePosition(month);
-  if (isLoading || !data) {
+  if (isLoading) return <Skeleton className="h-[260px] rounded-xl" />;
+  return data ? <CashCard data={data} /> : null;
+}
+
+/** Longer view, always as of today: projection, net worth, installments, financings, data freshness. */
+export function PositionPanel() {
+  const { data, isLoading } = usePosition(format(new Date(), 'yyyy-MM'));
+  if (isLoading) {
     return (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Skeleton className="h-[260px] rounded-xl" />
@@ -400,19 +342,18 @@ export function PositionPanel({ month }: { month: string }) {
       </div>
     );
   }
+  if (!data) return null;
   return (
     <div className="space-y-4">
-      <ConnectionsStrip data={data} />
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <NetWorthCard data={data} />
-        <MonthCard data={data} />
-      </div>
       <ProjectionCard />
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <BillsCard data={data} />
-        <CommitmentsCard data={data} />
+      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+        <NetWorthCard data={data} />
+        <div className="space-y-4">
+          <CommitmentsCard data={data} />
+          <FinancingCard data={data} />
+        </div>
       </div>
-      <FinancingCard data={data} />
+      <ConnectionsStrip data={data} />
     </div>
   );
 }

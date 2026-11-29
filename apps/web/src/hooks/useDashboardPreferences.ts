@@ -4,16 +4,15 @@ import { useUser, useUpdateUserPreferences } from './api/useUsers';
 import { DashboardPreferences, WidgetConfig, WidgetId } from '../types';
 
 // Retired in M11 (replaced by the server cards on top: "Quanto sobra nas contas", "Patrimônio"):
-// forecast, projectedBalance, balanceEvolution and dailyCashFlow. Saved preferences for them are dropped.
+// forecast, projectedBalance, balanceEvolution and dailyCashFlow. creditCards and spendingHeatmap are
+// now fixed parts of the home, above the widgets. Saved preferences for all of these are dropped.
 const DEFAULT_WIDGETS: WidgetConfig[] = [
   { id: 'insights', enabled: true, order: 0 },
-  { id: 'spendingHeatmap', enabled: true, order: 1 },
-  { id: 'trends', enabled: true, order: 2 },
-  { id: 'creditCards', enabled: true, order: 3 },
-  { id: 'fixedVsVariable', enabled: true, order: 4 },
-  { id: 'monthlyComparison', enabled: true, order: 5 },
-  { id: 'budgetVsRealized', enabled: true, order: 6 },
-  { id: 'savingsGoals', enabled: true, order: 7 },
+  { id: 'trends', enabled: true, order: 1 },
+  { id: 'fixedVsVariable', enabled: true, order: 2 },
+  { id: 'monthlyComparison', enabled: true, order: 3 },
+  { id: 'budgetVsRealized', enabled: true, order: 4 },
+  { id: 'savingsGoals', enabled: true, order: 5 },
 ];
 
 export const useDashboardPreferences = () => {

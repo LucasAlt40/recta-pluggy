@@ -28,10 +28,13 @@ import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react';
 
 interface SpendingHeatmapWidgetProps {
   selectedMonth?: Date;
+  /** Off when the page already has a month picker that drives this card. */
+  showNavigation?: boolean;
 }
 
 export const SpendingHeatmapWidget = ({ 
-  selectedMonth = new Date() 
+  selectedMonth = new Date(),
+  showNavigation = true,
 }: SpendingHeatmapWidgetProps) => {
   const navigate = useNavigate();
   const { baseCurrency } = useCurrency();
@@ -115,7 +118,7 @@ export const SpendingHeatmapWidget = ({
   const monthStart = useMemo(() => startOfMonth(currentMonth), [currentMonth]);
   const monthEnd = useMemo(() => endOfMonth(currentMonth), [currentMonth]);
 
-  // Organizar por semanas (estilo GitHub) - sempre 6 semanas para altura fixa
+  // Organizar por semanas (só as que o mês tem)
   const weeks = useMemo(() => {
     const days = eachDayOfInterval({ start: monthStart, end: monthEnd });
     
@@ -148,11 +151,6 @@ export const SpendingHeatmapWidget = ({
         currentWeek.push({ day: 0, amount: 0, date: new Date() });
       }
       weeks.push(currentWeek);
-    }
-    
-    // Garantir sempre 6 semanas para altura fixa
-    while (weeks.length < 6) {
-      weeks.push(Array(7).fill({ day: 0, amount: 0, date: new Date() }));
     }
     
     return weeks;
@@ -214,7 +212,7 @@ export const SpendingHeatmapWidget = ({
         </div>
         
         {/* Navegação de meses */}
-        <div className="flex items-center gap-2">
+        {showNavigation && <div className="flex items-center gap-2">
           <button
             onClick={handlePreviousMonth}
             disabled={!canGoBack}
@@ -244,7 +242,7 @@ export const SpendingHeatmapWidget = ({
           >
             <ChevronRight className="h-4 w-4" />
           </button>
-        </div>
+        </div>}
       </div>
 
       {/* Legenda - cores para gastos */}
@@ -274,7 +272,7 @@ export const SpendingHeatmapWidget = ({
           ))}
         </div>
 
-        {/* Grid do calendário - 7 colunas, sempre 6 semanas para altura fixa */}
+        {/* Grid do calendário - 7 colunas */}
         <div className="grid grid-cols-7 gap-1.5">
           {isLoading ? (
             // Loading skeleton

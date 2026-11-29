@@ -47,7 +47,7 @@ function Row({ t, accountName, onDone }: { t: Transaction; accountName: string; 
         <MoneyText value={isExpense ? -Math.abs(t.amount) : Math.abs(t.amount)} sign="always" tone="semantic" className="shrink-0" />
       </div>
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <div className="min-w-[180px] flex-1">
+        <div className="min-w-full flex-1 sm:min-w-[180px]">
           <CategoryCombobox
             value={category}
             onValueChange={(v) => {
@@ -75,7 +75,7 @@ function Row({ t, accountName, onDone }: { t: Transaction; accountName: string; 
             Família
           </button>
         )}
-        <Button size="sm" variant="secondary" icon={Check} onClick={() => onDone(t.id!)} isLoading={update.isPending}>
+        <Button size="sm" variant="secondary" className="ms-auto h-10" icon={Check} onClick={() => onDone(t.id!)} isLoading={update.isPending}>
           OK
         </Button>
       </div>
@@ -122,7 +122,7 @@ export function NewTransactionsSheet({ open, onClose }: { open: boolean; onClose
       icon={Inbox}
       size="lg"
       footer={
-        <div className="flex flex-wrap justify-end gap-2">
+        <div className="flex w-full flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button variant="secondary" onClick={onClose}>
             Ver depois
           </Button>
@@ -191,7 +191,7 @@ export function SyncHeader() {
   } else if (status?.late?.length && (!remaining || remaining > 60 * 60_000)) {
     // A bank's daily refresh is late: say which one (Recta keeps checking every 30 min).
     label = status.late.length > 2 ? `Aguardando ${status.late.length} bancos` : `Aguardando ${status.late.join(', ')}`;
-    short = `${status.late[0]}…`;
+    short = status.late.length > 1 ? `${status.late.length} bancos` : status.late[0];
     tone = 'bg-warning/10 text-warning';
   } else if (status?.overdue && (!remaining || remaining <= 0)) {
     label = 'Bancos: aguardando atualização';
@@ -211,16 +211,16 @@ export function SyncHeader() {
     <>
       {label && (
         <div
-          className={cn('inline-flex items-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-2.5 py-1 text-xs font-medium tabular-nums', tone)}
+          className={cn('inline-flex min-w-0 items-center gap-1 sm:gap-1.5 rounded-full px-2 sm:px-2.5 py-1 text-xs font-medium tabular-nums', tone)}
           title={
             status?.late?.length
               ? `Atualização diária atrasada na Pluggy: ${status.late.join(', ')}. O Recta verifica de novo a cada 30 min.`
               : 'Próxima atualização dos dados dos bancos (Pluggy). O Recta busca os dados logo depois.'
           }
         >
-          <RefreshCw className={cn('h-3.5 w-3.5', status?.running && 'animate-spin')} aria-hidden="true" />
+          <RefreshCw className={cn('h-3.5 w-3.5 shrink-0', status?.running && 'animate-spin')} aria-hidden="true" />
           <span className="hidden whitespace-nowrap sm:inline">{label}</span>
-          <span className="whitespace-nowrap sm:hidden">{short}</span>
+          <span className="truncate sm:hidden">{short}</span>
         </div>
       )}
       <button

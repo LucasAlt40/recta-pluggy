@@ -91,20 +91,18 @@ export function BankTransactionModal({ transaction, onClose, readOnly = false }:
       description={[account?.name, date, parcel, status].filter(Boolean).join(' · ')}
       icon={Landmark}
       footer={
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {!readOnly ? (
+        <div className="flex w-full flex-col gap-2 sm:flex-row sm:items-center">
+          {!readOnly && (
             <Button variant="ghost" size="sm" icon={Wand2} onClick={createRule}>
               Criar regra
             </Button>
-          ) : (
-            <span />
           )}
-          <div className="flex gap-2">
-            <Button variant="secondary" onClick={onClose}>
+          <div className="flex gap-2 sm:ms-auto">
+            <Button variant="secondary" onClick={onClose} className="flex-1 sm:flex-none">
               {readOnly ? 'Fechar' : 'Cancelar'}
             </Button>
             {!readOnly && (
-              <Button onClick={save} isLoading={update.isPending}>
+              <Button onClick={save} isLoading={update.isPending} className="flex-1 sm:flex-none">
                 Salvar
               </Button>
             )}
@@ -113,15 +111,15 @@ export function BankTransactionModal({ transaction, onClose, readOnly = false }:
       }
     >
       <div className="space-y-4">
-        <div className="flex items-baseline justify-between gap-3 rounded-xl bg-surface-sunken px-4 py-3">
-          <div className="min-w-0 text-[12px] text-content-tertiary">
-            <p className="truncate" title={transaction.description}>
+        <div className="flex flex-col-reverse gap-1.5 rounded-xl bg-surface-sunken px-4 py-3 sm:flex-row sm:items-baseline sm:justify-between sm:gap-3">
+          <div className="min-w-0 text-[12px] leading-relaxed text-content-tertiary">
+            <p className="break-words sm:truncate" title={transaction.description}>
               No banco: {transaction.description}
             </p>
             {transaction.providerCategory && <p>Categoria do banco: {transaction.providerCategory}</p>}
             <p>Valor, data, conta e descrição vêm do Open Finance e não mudam aqui.</p>
           </div>
-          <MoneyText value={signed} size="lg" sign="always" tone="semantic" className="shrink-0" />
+          <MoneyText value={signed} size="xl" sign="always" tone="semantic" className="shrink-0" />
         </div>
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

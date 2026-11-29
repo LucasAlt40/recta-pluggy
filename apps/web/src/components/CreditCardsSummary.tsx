@@ -56,7 +56,7 @@ export const CreditCardsSummary = () => {
               {t.usedLimit || "Limite Usado"}
             </span>
             <span className="text-[15px] font-rounded font-semibold tabular-nums text-content">
-              {summary.usagePercent.toFixed(1)}%
+              {summary.usagePercent.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
             </span>
           </div>
           
@@ -98,7 +98,7 @@ export const CreditCardsSummary = () => {
         </div>
 
         {/* Valores detalhados */}
-        <div className="grid grid-cols-3 gap-4 pt-4">
+        <div className="grid grid-cols-3 gap-2 sm:gap-4 pt-4">
           <div className="text-center">
             <div className="text-xs font-medium text-content-tertiary mb-1">
               {t.totalLimit || "Limite Total"}
@@ -109,7 +109,7 @@ export const CreditCardsSummary = () => {
           </div>
           
           <div className="text-center">
-            <div className="text-xs font-medium text-content-tertiary mb-1">
+            <div className="text-xs font-medium text-content-tertiary mb-1 first-letter:uppercase">
               {t.used || "Usado"}
             </div>
             <div className={`text-[15px] font-rounded font-semibold tabular-nums ${

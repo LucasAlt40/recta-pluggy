@@ -242,6 +242,7 @@ const CreditCards = () => {
         total: 0,
         previousBalance: 0,
         isPaid: false,
+        creditToPrevious: 0,
         paymentTransactions: [],
       };
     }
@@ -257,6 +258,9 @@ const CreditCards = () => {
       total: invoiceData.total || 0,
       previousBalance: invoiceData.previousBalance || 0,
       isPaid: invoiceData.isPaid || false,
+      // What the bill asks for beyond its own purchases and the carried balance.
+      creditToPrevious:
+        invoiceData.owed == null ? 0 : invoiceData.owed - (invoiceData.previousBalance || 0) - (invoiceData.currentExpenses || 0),
       paymentTransactions,
     };
   }, [invoiceData, convertTransaction]);
@@ -512,7 +516,7 @@ const CreditCards = () => {
       </PageHeader>
 
       {/* Seletor de Cartões: carrossel no celular; no computador todos aparecem, em linhas */}
-      <div className="-mx-4 flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4 py-2 scrollbar-hide sm:mx-0 sm:grid sm:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] sm:overflow-visible sm:px-0">
+      <div className="-mx-4 !-mb-5 flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4 pb-8 pt-2 scrollbar-hide sm:mx-0 sm:!mb-0 sm:grid sm:pb-2 sm:grid-cols-[repeat(auto-fill,minmax(210px,1fr))] sm:overflow-visible sm:px-0">
         {creditCards.map((card) => (
           <div key={card.id} className="w-[220px] flex-shrink-0 snap-start sm:w-auto">
             <PaymentCard
@@ -562,7 +566,7 @@ const CreditCards = () => {
         <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
           {/* Sidebar Stats (Limit Usage) - Agora primeiro no mobile (até 1280px) */}
           <div className="space-y-6 order-1 xl:order-2">
-            <div className="surface-card p-6">
+            <div className="surface-card p-5 sm:p-6">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="card-title">
                   {t.limitUsage}
@@ -591,7 +595,7 @@ const CreditCards = () => {
                       {t.usedLimit}
                     </span>
                     <span className="font-rounded font-semibold tabular-nums text-content">
-                      {cardDetails.usagePercent.toFixed(1)}%
+                      {cardDetails.usagePercent.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
                     </span>
                   </div>
                   <div className="h-2 w-full bg-line rounded-full overflow-hidden">
@@ -610,8 +614,8 @@ const CreditCards = () => {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-                  <div className="p-4 rounded-xl bg-surface-sunken/70">
+                <div className="grid grid-cols-2 gap-2 sm:gap-4">
+                  <div className="p-3 sm:p-4 rounded-xl bg-surface-sunken/70">
                     <div className="text-xs font-medium text-content-secondary mb-2">
                       {t.availableLimit}
                     </div>
@@ -619,7 +623,7 @@ const CreditCards = () => {
                       {formatCurrency(cardDetails.available, baseCurrency)}
                     </div>
                   </div>
-                  <div className="p-4 rounded-xl bg-surface-sunken/70">
+                  <div className="p-3 sm:p-4 rounded-xl bg-surface-sunken/70">
                     <div className="text-xs font-medium text-content-secondary mb-2">
                       {t.totalLimit}
                     </div>
@@ -764,7 +768,7 @@ const CreditCards = () => {
                 </div>
               </div>
 
-              <div className="p-6">
+              <div className="p-5 sm:p-6">
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-[13px] font-semibold text-content-secondary">
                     {t.creditCardTransactions}
@@ -804,19 +808,27 @@ const CreditCards = () => {
                       ]}
                     />
                     <div className="grid grid-cols-3 gap-2 text-center">
-                      <div className="rounded-xl bg-surface-sunken/70 px-2 py-2">
+                      <div className="min-w-0 rounded-xl bg-surface-sunken/70 px-1 py-2 sm:px-2">
                         <div className="text-[11px] font-medium text-content-tertiary">À vista</div>
-                        <div className="font-rounded text-[14px] font-semibold tabular-nums text-content">{formatCurrency(invoiceSplit.single, baseCurrency)}</div>
+                        <div className="font-rounded text-[13px] sm:text-[14px] font-semibold tabular-nums whitespace-nowrap text-content">{formatCurrency(invoiceSplit.single, baseCurrency)}</div>
                       </div>
-                      <div className="rounded-xl bg-surface-sunken/70 px-2 py-2">
+                      <div className="min-w-0 rounded-xl bg-surface-sunken/70 px-1 py-2 sm:px-2">
                         <div className="text-[11px] font-medium text-content-tertiary">Parcelas</div>
-                        <div className="font-rounded text-[14px] font-semibold tabular-nums text-content">{formatCurrency(invoiceSplit.installments, baseCurrency)}</div>
+                        <div className="font-rounded text-[13px] sm:text-[14px] font-semibold tabular-nums whitespace-nowrap text-content">{formatCurrency(invoiceSplit.installments, baseCurrency)}</div>
                       </div>
-                      <div className="rounded-xl bg-surface-sunken/70 px-2 py-2" title="Soma das parcelas que ainda vão cair nas próximas faturas">
-                        <div className="text-[11px] font-medium text-content-tertiary">Próximas faturas</div>
-                        <div className="font-rounded text-[14px] font-semibold tabular-nums text-warning">{formatCurrency(invoiceSplit.future, baseCurrency)}</div>
+                      <div className="min-w-0 rounded-xl bg-surface-sunken/70 px-1 py-2 sm:px-2" title="Soma das parcelas que ainda vão cair nas próximas faturas">
+                        <div className="truncate text-[11px] font-medium text-content-tertiary">A vencer</div>
+                        <div className="font-rounded text-[13px] sm:text-[14px] font-semibold tabular-nums whitespace-nowrap text-warning">{formatCurrency(invoiceSplit.future, baseCurrency)}</div>
                       </div>
                     </div>
+                    {/* Why the parts add up to less than the bill: the credit in this list paid the previous one. */}
+                    {invoiceStats.creditToPrevious > 0.005 && (
+                      <p className="text-center text-[12px] text-content-secondary">
+                        À vista e parcelas já descontam um crédito de{' '}
+                        <span className="font-semibold tabular-nums text-content">{formatCurrency(invoiceStats.creditToPrevious, baseCurrency)}</span>
+                        {' '}que foi usado na fatura anterior e não reduz esta.
+                      </p>
+                    )}
                     {invoiceSplit.familyCount > 0 && (
                       <p className="text-center text-[12px] text-content-secondary">
                         Família nesta fatura: <span className="font-semibold tabular-nums text-content">{formatCurrency(invoiceSplit.family, baseCurrency)}</span>
@@ -836,7 +848,7 @@ const CreditCards = () => {
                   />
                 )}
 
-                <div className="space-y-4">
+                <div>
                   {invoiceLoading ? (
                     <div className="space-y-4 animate-pulse">
                       {[1, 2, 3, 4, 5].map((i) => (
@@ -856,8 +868,8 @@ const CreditCards = () => {
                     <>
                       {/* Saldo Anterior */}
                       {invoiceStats.previousBalance !== 0 && !invoiceSearch.trim() && (
-                        <div className="flex items-center justify-between py-3 border-b border-line-subtle">
-                          <div className="flex items-center gap-3">
+                        <div className="flex items-center justify-between gap-3 py-3 border-b border-line-subtle">
+                          <div className="flex min-w-0 items-center gap-3">
                             <Clock className="h-4 w-4 text-content-tertiary" />
                             <div>
                               <div className="text-[15px] text-content-secondary flex items-center gap-1.5">
@@ -896,10 +908,12 @@ const CreditCards = () => {
                           {visibleInvoiceTransactions.map((t_item: Transaction) => {
                       // Identificar transação de pagamento de fatura
                       const isPayment = t_item.isBillPayment === true;
+                      // Payments and refunds lower the bill; purchases raise it.
+                      const isCredit = isPayment || t_item.type === TransactionType.INCOME;
                       return (
                         <div
                           key={t_item.id}
-                          className="flex items-center justify-between gap-3 group rounded-lg px-2 py-3 -mx-2 transition-colors hover:bg-surface-sunken/70 border-b border-line-subtle last:border-0"
+                          className="flex items-center justify-between gap-3 group px-2 py-3 -mx-2 transition-colors hover:bg-surface-sunken/70 border-b border-line-subtle last:border-0"
                         >
                           <div className="flex items-center gap-3 flex-1 min-w-0">
                             <div className="min-w-0 flex-1">
@@ -940,7 +954,7 @@ const CreditCards = () => {
                                     className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition-colors ${
                                       t_item.isFamily
                                         ? 'bg-brand-soft text-brand-on-soft'
-                                        : 'text-content-tertiary opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-surface-sunken'
+                                        : '-ms-2 text-content-tertiary opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-surface-sunken'
                                     }`}
                                   >
                                     <Users className="h-3 w-3" aria-hidden="true" />
@@ -953,13 +967,13 @@ const CreditCards = () => {
                           <div className="flex shrink-0 items-center gap-1 xl:gap-2 ml-2 sm:ml-4">
                             <div
                               className={`font-rounded text-[15px] font-semibold tabular-nums whitespace-nowrap ${
-                                isPayment
+                                isCredit
                                   ? "text-positive"
                                   : "text-negative"
                               }`}
                             >
-                              {isPayment ? "-" : ""}
-                              {formatCurrency(t_item.amount, baseCurrency)}
+                              {isCredit ? "-" : ""}
+                              {formatCurrency(Math.abs(t_item.amount), baseCurrency)}
                             </div>
 
                             <TransactionActionsMenu

@@ -548,7 +548,7 @@ const Accounts = () => {
           {/* Lista de Transações */}
           <div className="xl:col-span-2 space-y-6 order-2 xl:order-1">
             <div>
-              <div className="flex items-center justify-between gap-4 mb-4">
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 mb-4">
                 <h2 className="font-rounded text-xl font-semibold text-content">
                   {t.transactions}
                 </h2>
@@ -563,7 +563,7 @@ const Accounts = () => {
                 <div className="flex items-center justify-between mb-2">
                   {transactionsData?.pagination?.total && (
                     <span className="ms-auto text-xs text-content-tertiary">
-                      {transactions.length} {t.items} / {transactionsData.pagination.total}
+                      {transactions.length} de {transactionsData.pagination.total} {t.items}
                     </span>
                   )}
                 </div>

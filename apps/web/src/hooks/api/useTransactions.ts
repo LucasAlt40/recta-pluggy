@@ -605,6 +605,8 @@ export function useBatchDeleteTransactions() {
 }
 
 export interface CreditCardInvoiceResponse {
+  /** What the bill asked for before payments. */
+  owed?: number | null;
   invoiceTransactions: Transaction[];
   currentExpenses: number;
   currentPayments: number;

@@ -48,7 +48,7 @@ export const MonthNavigator = ({
 
   // Chevrons around the month, like the app's month switcher.
   return (
-    <div className={`inline-flex items-center gap-1 rounded-full bg-surface-elevated p-1 shadow-card dark:shadow-none dark:ring-1 dark:ring-line/60 ${className}`}>
+    <div className={`inline-flex items-center justify-between gap-1 rounded-full bg-surface-elevated p-1 shadow-card dark:shadow-none dark:ring-1 dark:ring-line/60 ${className}`}>
       <button
         onClick={handlePrevMonth}
         className="flex h-8 w-8 items-center justify-center rounded-full bg-brand-soft text-brand-on-soft hover:bg-brand/15 transition-colors rtl:rotate-180"

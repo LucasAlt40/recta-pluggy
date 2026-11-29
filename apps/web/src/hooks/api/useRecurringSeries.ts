@@ -29,7 +29,7 @@ export interface ProjectionEvent {
   date: string;
   label: string;
   amount: number;
-  kind: 'CARD_BILL' | 'FINANCING' | 'RECURRING' | 'FORECAST';
+  kind: 'CARD_BILL' | 'FINANCING' | 'RECURRING' | 'FORECAST' | 'VARIABLE';
   estimated: boolean;
   note?: string;
 }

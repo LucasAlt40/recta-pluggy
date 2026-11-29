@@ -1,19 +1,15 @@
 import { useMemo } from 'react';
 import { useI18n } from '../../context/I18nContext';
-import { ArrowDownLeft, ArrowUpRight, TrendingUp, TrendingDown, Eye, EyeOff, PiggyBank } from 'lucide-react';
-import { Badge, BrandCard, Card, MoneyText, Skeleton } from '../ui';
-import RectaMark from '../RectaMark';
-import { useDemoBlur } from '../../context/DemoBlurContext';
+import { ArrowDownLeft, ArrowUpRight, TrendingUp, TrendingDown, PiggyBank } from 'lucide-react';
+import { Badge, Card, MoneyText, Skeleton } from '../ui';
 
 interface SummaryCardsProps {
   totalIncome: number;
   totalExpense: number;
-  totalAvailableBalance: number;
   loading?: boolean;
   blurNumbers?: boolean;
   incomeChange?: number;
   expenseChange?: number;
-  balanceChange?: number;
   onIncomeClick?: () => void;
   onExpenseClick?: () => void;
 }
@@ -21,7 +17,6 @@ interface SummaryCardsProps {
 export const SummaryCards = ({
   totalIncome,
   totalExpense,
-  totalAvailableBalance,
   loading,
   blurNumbers = false,
   incomeChange,
@@ -30,7 +25,6 @@ export const SummaryCards = ({
   onExpenseClick,
 }: SummaryCardsProps) => {
   const { t } = useI18n();
-  const { toggleBlur } = useDemoBlur();
 
   // Calcular taxa de poupança (savings rate)
   const savingsRate = useMemo(() => {
@@ -54,10 +48,7 @@ export const SummaryCards = ({
 
   if (loading) {
     return (
-      <div className="space-y-4">
-        <Skeleton className="h-[168px] rounded-2xl" />
-        <Skeleton className="h-[156px] rounded-xl" />
-      </div>
+      <Skeleton className="h-[156px] rounded-xl" />
     );
   }
 
@@ -71,7 +62,7 @@ export const SummaryCards = ({
     return (
       <span title="Comparado com os mesmos dias do mês anterior" className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold tabular-nums ${color} ${blurNumbers ? 'demo-blur' : ''}`}>
         <Icon className="h-3 w-3" strokeWidth={2.5} aria-hidden="true" />
-        {up ? '+' : '−'}{Math.abs(value).toFixed(1)}%
+        {up ? '+' : '−'}{Math.abs(value).toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%
       </span>
     );
   };
@@ -93,35 +84,16 @@ export const SummaryCards = ({
         <Icon className={`h-4 w-4 ${tint}`} strokeWidth={2.5} aria-hidden="true" />
         <span className="text-sm text-content-secondary">{label}</span>
       </div>
-      <MoneyText value={value} size="xl" className="block truncate" />
+      <MoneyText value={value} size="xl" className="block truncate !text-lg sm:!text-2xl" />
       <div className="mt-1.5 h-5"><TrendChip value={change} invert={invert} /></div>
     </button>
   );
 
   return (
-    <div className="space-y-4">
-      {/* Saldo disponível: cartão de destaque da marca, como o saldo total do app */}
-      <BrandCard className="sm:p-7">
-        <RectaMarkWatermark />
-        <div className="relative flex items-center justify-between">
-          <p className="text-[15px] font-medium text-white/80">{t.availableBalance}</p>
-          {toggleBlur && (
-            <button
-              onClick={toggleBlur}
-              className="-me-2 flex h-9 w-9 items-center justify-center rounded-full text-white/80 hover:bg-white/15 hover:text-white transition-colors"
-              aria-label={blurNumbers ? t.showValues : t.hideValues}
-            >
-              {blurNumbers ? <EyeOff className="h-5 w-5" aria-hidden="true" /> : <Eye className="h-5 w-5" aria-hidden="true" />}
-            </button>
-          )}
-        </div>
-        <MoneyText value={totalAvailableBalance} size="display" animate className="relative mt-2 block break-words text-white" />
-        {/* No month-over-month % here: balanceChange is the month result's change, not the bank balance's. */}
-      </BrandCard>
-
-      {/* Resumo do mês: entradas, saídas e taxa de poupança */}
+    // Resumo do mês: entradas, saídas e taxa de poupança (o saldo fica no HomeOverview)
       <Card padding="lg">
-        <div className="flex flex-col sm:flex-row gap-6 sm:gap-8">
+        <p className="mb-4 text-[12px] text-content-tertiary">Gastos no dia da compra, cartão incluído</p>
+        <div className="flex gap-6 sm:gap-8">
           <FlowColumn
             label={t.totalIncome}
             value={totalIncome}
@@ -160,22 +132,12 @@ export const SummaryCards = ({
             </div>
             <div className="flex items-center gap-2">
               <span className={`font-rounded text-lg font-semibold tabular-nums text-content ${blurNumbers ? 'demo-blur' : ''}`}>
-                {`${savingsRate.toFixed(1)}%`}
+                {`${savingsRate.toLocaleString('pt-BR', { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`}
               </span>
               <Badge tone={financialHealthStatus.tone}>{t[financialHealthStatus.labelKey]}</Badge>
             </div>
           </div>
         )}
       </Card>
-    </div>
   );
 };
-
-/** Big faded Equilíbrio mark in the corner of the balance card, like the marketing banners. */
-const RectaMarkWatermark = () => (
-  <RectaMark
-    className="pointer-events-none absolute right-6 bottom-6 h-24 w-auto text-white"
-    topColor="#FFFFFF"
-    opacity={0.1}
-  />
-);
