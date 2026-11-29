@@ -1,0 +1,26 @@
+# Nothing enters the build unless listed here: .env files, backups and git history stay out.
+*
+!package.json
+!package-lock.json
+!apps
+apps/*
+!apps/api
+apps/api/*
+!apps/api/package.json
+!apps/api/tsconfig.json
+!apps/api/prisma.config.ts
+!apps/api/prisma
+!apps/api/src
+apps/api/src/generated
+!apps/web
+apps/web/*
+!apps/web/package.json
+!apps/web/index.html
+!apps/web/*.config.ts
+!apps/web/*.config.js
+!apps/web/tsconfig*.json
+!apps/web/public
+!apps/web/src
+**/.env
+**/.env.*
+**/.DS_Store

@@ -1,0 +1,19 @@
+node_modules/
+dist/
+.env
+.env.*
+!.env.example
+*.log
+.DS_Store
+.archive/
+apps/api/src/generated/
+coverage/
+
+# Database backups (npm run db:backup)
+backups/
+
+# Images built for the Raspberry Pi (npm run release)
+release/
+
+# Personal notes (real financial data): only on this machine
+docs/PLANO.md

@@ -1,0 +1,10 @@
+[Unit]
+Description=Backup diario do Recta
+
+[Timer]
+OnCalendar=*-*-* 04:30:00 America/Sao_Paulo
+# Se o Pi estava desligado na hora, faz o backup quando ligar.
+Persistent=true
+
+[Install]
+WantedBy=timers.target

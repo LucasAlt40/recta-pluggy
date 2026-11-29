@@ -1,0 +1,225 @@
+/**
+ * Categorization rules.
+ *
+ * For every bank transaction the result is recomputed from the stored provider payload:
+ *   bank category mapped to Recta's → rules in priority order (USER 100 before LEARNED 200)
+ *   → fields the owner edited (userLockedFields) always win.
+ * Deterministic and explainable: each transaction records categorySource and ruleId.
+ * Learning: when the owner gives the same merchant the same category twice, a LEARNED rule is
+ * created and applied to past and future transactions.
+ */
+import type { CategorizationRule, Prisma, TransactionNature } from '../generated/prisma/client.js';
+import { prisma } from '../shared/db/prisma.js';
+import { categoryKeyOf, counterpartyOf, natureOf } from '../sync/classify.js';
+import type { PluggyTransaction } from '../pluggy/types.js';
+import { audit } from './audit.js';
+
+type Db = Prisma.TransactionClient | typeof prisma;
+
+/** Upper case, no accents, only letters/digits separated by single spaces. */
+export function normalizeText(value: string | null | undefined): string {
+  return (value ?? '')
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, ' ')
+    .trim();
+}
+
+/**
+ * Merchant core used by learned rules: first two words of the description, without the
+ * installment marker, numbers and the trailing country code ("IFD*SABOR COMPA" → "IFD SABOR").
+ */
+export function merchantPattern(description: string | null | undefined): string {
+  const words = normalizeText(description)
+    .replace(/\bPARC(ELA)?\b/g, ' ')
+    .split(' ')
+    .filter((w) => w.length >= 2 && !/^\d+$/.test(w) && w !== 'BR');
+  return words.slice(0, 2).join(' ');
+}
+
+export interface RuleInput {
+  description: string | null;
+  amount: number; // signed
+  accountId: string;
+}
+
+type MatchFields = Pick<CategorizationRule, 'pattern' | 'direction' | 'accountId' | 'enabled'> &
+  Partial<Pick<CategorizationRule, 'minAmount' | 'maxAmount'>>;
+
+export function ruleMatches(rule: MatchFields, tx: RuleInput): boolean {
+  if (!rule.enabled) return false;
+  if (rule.accountId && rule.accountId !== tx.accountId) return false;
+  const abs = Math.abs(tx.amount);
+  if (rule.minAmount != null && abs < Number(rule.minAmount)) return false;
+  if (rule.maxAmount != null && abs > Number(rule.maxAmount)) return false;
+  if (rule.direction === 'OUT' && tx.amount >= 0) return false;
+  if (rule.direction === 'IN' && tx.amount <= 0) return false;
+  const pattern = normalizeText(rule.pattern);
+  return pattern.length > 0 && ` ${normalizeText(tx.description)} `.includes(` ${pattern}`);
+}
+
+const lockedOf = (value: unknown) => new Set<string>(Array.isArray(value) ? (value as string[]) : []);
+
+/**
+ * Re-applies bank mapping + rules to bank transactions (all, or the given ids).
+ * Returns how many transactions changed.
+ */
+export async function applyRules(db: Db, opts: { transactionIds?: string[] } = {}): Promise<number> {
+  const rules = await db.categorizationRule.findMany({ where: { enabled: true }, orderBy: [{ priority: 'asc' }, { createdAt: 'asc' }] });
+  const categories = new Map(
+    (await db.category.findMany({ where: { isSystem: true }, select: { id: true, key: true } })).map((c) => [c.key!, c.id]),
+  );
+  const ownerSetting = await db.appSetting.findUnique({ where: { key: 'owner_document_hashes' } });
+  const owners = new Set<string>(ownerSetting ? (JSON.parse(ownerSetting.value) as string[]) : []);
+  const namesSetting = await db.appSetting.findUnique({ where: { key: 'owner_names' } });
+  const ownerNames = namesSetting ? (JSON.parse(namesSetting.value) as string[]) : [];
+  const txs = await db.transaction.findMany({
+    where: { source: 'PLUGGY', deletedAt: null, ...(opts.transactionIds ? { id: { in: opts.transactionIds } } : {}) },
+    select: {
+      id: true,
+      accountId: true,
+      amount: true,
+      nature: true,
+      categoryId: true,
+      categorySource: true,
+      ruleId: true,
+      isFamily: true,
+      refundOfId: true,
+      providerData: true,
+      userLockedFields: true,
+      account: { select: { type: true } },
+    },
+  });
+
+  const hits = new Map<string, number>();
+  let changed = 0;
+  for (const t of txs) {
+    const raw = t.providerData as unknown as PluggyTransaction | null;
+    if (!raw?.id) continue;
+    const locked = lockedOf(t.userLockedFields);
+
+    // 1. Bank baseline.
+    const counterparty = counterpartyOf(raw);
+    let nature: TransactionNature = natureOf({ accountType: t.account.type, tx: raw, counterpartyDocHash: counterparty.docHash, ownerDocHashes: owners, ownerNames });
+    let categoryId: string | null;
+    let source: string | null;
+    if (t.refundOfId) {
+      categoryId = t.categoryId; // inherited from the purchase it reverses
+      source = 'PURCHASE';
+    } else {
+      const key = categoryKeyOf(nature, raw.category, raw.description ?? raw.descriptionRaw);
+      categoryId = key ? categories.get(key) ?? null : null;
+      source = categoryId ? 'BANK' : null;
+    }
+    let ruleId: string | null = null;
+    let isFamily = t.isFamily;
+
+    // 2. Rules (first rule wins per field).
+    const input: RuleInput = { description: raw.description ?? raw.descriptionRaw ?? null, amount: t.amount.toNumber(), accountId: t.accountId };
+    let catSet = false;
+    let natureSet = false;
+    let familySet = false;
+    for (const r of rules) {
+      if (!ruleMatches(r, input)) continue;
+      hits.set(r.id, (hits.get(r.id) ?? 0) + 1);
+      if (!natureSet && r.setNature) {
+        nature = r.setNature;
+        natureSet = true;
+      }
+      if (!catSet && r.setCategoryId) {
+        categoryId = r.setCategoryId;
+        source = 'RULE';
+        ruleId = r.id;
+        catSet = true;
+      }
+      if (!familySet && r.setIsFamily !== null) {
+        isFamily = r.setIsFamily;
+        familySet = true;
+      }
+    }
+
+    // 3. Owner edits win.
+    if (locked.has('nature')) nature = t.nature;
+    if (locked.has('categoryId')) {
+      categoryId = t.categoryId;
+      source = 'USER';
+      ruleId = null;
+    }
+    if (locked.has('isFamily') || !familySet) isFamily = t.isFamily;
+
+    if (nature !== t.nature || categoryId !== t.categoryId || source !== t.categorySource || ruleId !== t.ruleId || isFamily !== t.isFamily) {
+      await db.transaction.update({ where: { id: t.id }, data: { nature, categoryId, categorySource: source, ruleId, isFamily } });
+      changed += 1;
+    }
+  }
+
+  if (!opts.transactionIds) {
+    const now = new Date();
+    for (const r of rules) {
+      const count = hits.get(r.id) ?? 0;
+      if (count !== r.hits) await db.categorizationRule.update({ where: { id: r.id }, data: { hits: count, ...(count > r.hits ? { lastHitAt: now } : {}) } });
+    }
+  }
+  return changed;
+}
+
+/** Transactions a rule would match (for the preview in the rule form). */
+export async function previewRule(
+  db: Db,
+  rule: Pick<CategorizationRule, 'pattern' | 'direction' | 'accountId'> & Partial<Pick<CategorizationRule, 'minAmount' | 'maxAmount'>>,
+): Promise<{ count: number; sample: Array<{ id: string; description: string | null; amount: number; date: Date }> }> {
+  const txs = await db.transaction.findMany({
+    where: { source: 'PLUGGY', deletedAt: null, ...(rule.accountId ? { accountId: rule.accountId } : {}) },
+    select: { id: true, accountId: true, amount: true, date: true, description: true, providerDescription: true, providerData: true },
+    orderBy: { date: 'desc' },
+  });
+  const matched = txs.filter((t) =>
+    ruleMatches({ ...rule, enabled: true }, {
+      description: (t.providerData as unknown as PluggyTransaction | null)?.description ?? t.providerDescription ?? t.description,
+      amount: t.amount.toNumber(),
+      accountId: t.accountId,
+    }),
+  );
+  return {
+    count: matched.length,
+    sample: matched.slice(0, 8).map((t) => ({ id: t.id, description: t.description, amount: t.amount.toNumber(), date: t.date })),
+  };
+}
+
+/** Owner corrections with the same merchant and category needed before a rule is learned. */
+export const LEARN_AFTER = 2;
+
+/**
+ * Called after the owner sets a category on a bank transaction. When the same merchant got the
+ * same category from the owner LEARN_AFTER times and no rule covers it, a LEARNED rule is created.
+ */
+export async function learnFromCorrection(db: Db, transactionId: string): Promise<CategorizationRule | null> {
+  const t = await db.transaction.findUnique({ where: { id: transactionId } });
+  if (!t || t.source !== 'PLUGGY' || !t.categoryId) return null;
+  const raw = t.providerData as unknown as PluggyTransaction | null;
+  const pattern = merchantPattern(raw?.description ?? t.providerDescription);
+  if (pattern.length < 4) return null;
+
+  const existing = await db.categorizationRule.findFirst({ where: { pattern } });
+  if (existing) return null;
+
+  const corrected = await db.transaction.findMany({
+    where: { source: 'PLUGGY', deletedAt: null, categoryId: t.categoryId, categorySource: 'USER' },
+    select: { providerData: true, providerDescription: true, amount: true, accountId: true },
+  });
+  const same = corrected.filter((c) =>
+    ruleMatches(
+      { pattern, direction: 'ANY', accountId: null, enabled: true },
+      { description: (c.providerData as unknown as PluggyTransaction | null)?.description ?? c.providerDescription, amount: c.amount.toNumber(), accountId: c.accountId },
+    ),
+  );
+  if (same.length < LEARN_AFTER) return null;
+
+  const rule = await db.categorizationRule.create({
+    data: { pattern, direction: t.amount.isNegative() ? 'OUT' : 'IN', setCategoryId: t.categoryId, origin: 'LEARNED', priority: 200 },
+  });
+  await audit(db, { entity: 'rule', entityId: rule.id, action: 'create', actor: 'RULE', diff: { pattern, learnedFrom: transactionId } });
+  await applyRules(db);
+  return rule;
+}

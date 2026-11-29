@@ -1,0 +1,13 @@
+# Troque USUARIO pelo usuário do servidor ao instalar (docs/DEPLOY-PI.md).
+[Unit]
+Description=Backup do banco do Recta
+Requires=docker.service
+After=docker.service
+
+[Service]
+Type=oneshot
+Environment=HOME=/root
+WorkingDirectory=/home/USUARIO/recta
+ExecStart=/home/USUARIO/recta/backup.sh
+TimeoutStartSec=15min
+Nice=10

@@ -1,0 +1,782 @@
+// Recta — personal, single-user finance ledger.
+//
+// Conventions
+// - Money is Decimal(15,2). Transaction.amount is SIGNED from the owner's point of view:
+//   money leaving an account (or a card purchase) is negative, money coming in is positive.
+// - Account balances are never stored for manual accounts: they are derived from
+//   openingBalance + sum(posted/pending transactions). Provider balances (Pluggy) arrive in M3.
+// - Calendar dates (transaction date, bill dates) are @db.Date and handled as YYYY-MM-DD.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ============================================================================
+// ACCESS (one password, server-side sessions)
+// ============================================================================
+
+// Key/value settings. "password_hash" holds the scrypt hash of the access password.
+model AppSetting {
+  key       String   @id @db.VarChar(100)
+  value     String
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  @@map("app_settings")
+}
+
+// Only the SHA-256 of the session token is stored; the token itself lives in the cookie.
+model Session {
+  id         String    @id @default(uuid()) @db.Uuid
+  tokenHash  String    @unique @map("token_hash") @db.Char(64)
+  createdAt  DateTime  @default(now()) @map("created_at")
+  expiresAt  DateTime  @map("expires_at")
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at")
+  revokedAt  DateTime? @map("revoked_at")
+  ip         String?   @db.VarChar(64)
+  userAgent  String?   @map("user_agent") @db.VarChar(300)
+
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+// Every login attempt, kept to enforce backoff across restarts.
+model LoginAttempt {
+  id        String   @id @default(uuid()) @db.Uuid
+  success   Boolean
+  ip        String?  @db.VarChar(64)
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([createdAt])
+  @@map("login_attempts")
+}
+
+// Single row (id = 1) with the owner's preferences.
+model Preferences {
+  id                   Int      @id @default(1)
+  displayName          String?  @map("display_name") @db.VarChar(100)
+  theme                String   @default("light") @db.VarChar(10)
+  baseCurrency         String   @default("BRL") @map("base_currency") @db.VarChar(3)
+  locale               String   @default("pt-BR") @db.VarChar(10)
+  country              String?  @default("BR") @db.VarChar(2)
+  dashboardPreferences Json?    @map("dashboard_preferences")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  @@map("preferences")
+}
+
+// ============================================================================
+// ACCOUNTS
+// ============================================================================
+
+enum AccountType {
+  CHECKING
+  SAVINGS
+  CREDIT
+  CASH
+  INVESTMENT
+}
+
+enum DataSource {
+  MANUAL // typed by the owner
+  PLUGGY // imported from Pluggy (M3+)
+  SYSTEM // created by Recta itself (e.g. opening balance adjustments)
+}
+
+model Account {
+  id                String     @id @default(uuid()) @db.Uuid
+  name              String     @db.VarChar(100)
+  type              AccountType
+  source            DataSource @default(MANUAL)
+  currency          String     @default("BRL") @db.VarChar(3)
+  color             String?    @db.VarChar(7)
+  icon              String?    @db.VarChar(50)
+  isActive          Boolean    @default(true) @map("is_active")
+  includeInNetWorth Boolean    @default(true) @map("include_in_net_worth")
+  // Balance before the first transaction in Recta. For cards: debt already owed (positive number).
+  openingBalance    Decimal    @default(0) @map("opening_balance") @db.Decimal(15, 2)
+  // Credit card settings
+  creditLimit       Decimal?   @map("credit_limit") @db.Decimal(15, 2)
+  closingDay        Int?       @map("closing_day")
+  dueDay            Int?       @map("due_day")
+  bestDayOffset     Int?       @map("best_day_offset")
+  // Bank account that usually pays this card (also used to inherit the color)
+  linkedAccountId   String?    @map("linked_account_id") @db.Uuid
+  // Provider data (source = PLUGGY). The provider balance is authoritative for these accounts.
+  pluggyAccountId      String?   @unique @map("pluggy_account_id") @db.VarChar(64)
+  connectionId         String?   @map("connection_id") @db.Uuid
+  subtype              String?   @db.VarChar(40)
+  numberMasked         String?   @map("number_masked") @db.VarChar(40)
+  providerBalance      Decimal?  @map("provider_balance") @db.Decimal(15, 2)
+  providerBalanceAt    DateTime? @map("provider_balance_at")
+  availableCreditLimit Decimal?  @map("available_credit_limit") @db.Decimal(15, 2)
+  balanceCloseDate     DateTime? @map("balance_close_date") @db.Date
+  balanceDueDate       DateTime? @map("balance_due_date") @db.Date
+  minimumPayment       Decimal?  @map("minimum_payment") @db.Decimal(15, 2)
+  holderType           String?   @map("holder_type") @db.VarChar(20)
+  cardStatus           String?   @map("card_status") @db.VarChar(20)
+  // Raw bankData/creditData from the provider, for transparency and later use (overdraft, etc).
+  providerDetails      Json?     @map("provider_details")
+  // Cards of the same connection that report the very same limit, available limit and balance
+  // share one credit line (e.g. Banco do Brasil Ourocard). The others point to the first one and
+  // do not add debt or limit again.
+  sharedLimitAccountId String?   @map("shared_limit_account_id") @db.Uuid
+  // Set after the first full transaction import (backfill); later syncs use a rolling window.
+  transactionsBackfilledAt DateTime? @map("transactions_backfilled_at")
+  createdAt         DateTime   @default(now()) @map("created_at")
+  updatedAt         DateTime   @updatedAt @map("updated_at")
+
+  linkedAccount     Account?          @relation("LinkedAccount", fields: [linkedAccountId], references: [id], onDelete: SetNull)
+  linkedCreditCards Account[]         @relation("LinkedAccount")
+  transactions      Transaction[]
+  bills             CardBill[]
+  installmentPlans  InstallmentPlan[]
+  recurringRules    RecurringRule[]
+  savingsGoals      SavingsGoal[]
+  connection        Connection?       @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+  balanceSnapshots  BalanceSnapshot[]
+
+  @@index([type])
+  @@index([connectionId])
+  @@map("accounts")
+}
+
+// ============================================================================
+// CATEGORIES
+// ============================================================================
+
+enum CategoryKind {
+  INCOME
+  EXPENSE
+}
+
+// System categories have a fixed `key` (e.g. FOOD); custom ones have key = null and are
+// addressed by the API as "CUSTOM:<id>".
+model Category {
+  id        String       @id @default(uuid()) @db.Uuid
+  key       String?      @unique @db.VarChar(50)
+  name      String       @db.VarChar(100)
+  kind      CategoryKind
+  icon      String?      @db.VarChar(50)
+  color     String?      @db.VarChar(7)
+  parentId  String?      @map("parent_id") @db.Uuid
+  isSystem  Boolean      @default(false) @map("is_system")
+  archived  Boolean      @default(false)
+  createdAt DateTime     @default(now()) @map("created_at")
+  updatedAt DateTime     @updatedAt @map("updated_at")
+
+  parent         Category?       @relation("CategoryParent", fields: [parentId], references: [id], onDelete: SetNull)
+  children       Category[]      @relation("CategoryParent")
+  transactions   Transaction[]
+  budgets        Budget[]
+  recurringRules RecurringRule[]
+
+  @@unique([name, kind])
+  @@map("categories")
+}
+
+// ============================================================================
+// TRANSACTIONS
+// ============================================================================
+
+// What a transaction means for reports. One economic event is counted once.
+enum TransactionNature {
+  INCOME            // counts as income
+  EXPENSE           // counts as expense (card purchases included, on their own date)
+  REFUND            // reduces the expense of its category
+  INTERNAL_TRANSFER // between own accounts: never income/expense
+  CARD_BILL_PAYMENT // paying a card bill: a transfer to the card, never expense
+  ADJUSTMENT        // balance corrections: never income/expense
+  IGNORED           // excluded everywhere (e.g. duplicates)
+}
+
+enum TransactionStatus {
+  POSTED    // settled
+  PENDING   // authorized, not settled yet (counts in the balance)
+  SCHEDULED // planned / not paid yet (does not count in the balance)
+}
+
+model Transaction {
+  id                String            @id @default(uuid()) @db.Uuid
+  accountId         String            @map("account_id") @db.Uuid
+  date              DateTime          @db.Date
+  amount            Decimal           @db.Decimal(15, 2) // signed
+  nature            TransactionNature
+  status            TransactionStatus @default(POSTED)
+  source            DataSource        @default(MANUAL)
+  categoryId        String?           @map("category_id") @db.Uuid
+  description       String?           @db.VarChar(255)
+  notes             String?
+  // Credit card
+  cardBillId        String?           @map("card_bill_id") @db.Uuid
+  installmentPlanId String?           @map("installment_plan_id") @db.Uuid
+  installmentNumber Int?              @map("installment_number")
+  totalInstallments Int?              @map("total_installments")
+  // Origin of manual entries created from a recurring rule
+  recurringRuleId   String?           @map("recurring_rule_id") @db.Uuid
+  recurringSeriesId String?           @map("recurring_series_id") @db.Uuid
+  // Provider data (source = PLUGGY). Provider-owned fields are refreshed on every sync;
+  // fields the owner edits are listed in userLockedFields and never overwritten.
+  externalId          String?   @unique @map("external_id") @db.VarChar(64)
+  providerDescription String?   @map("provider_description") @db.VarChar(255)
+  providerCategory    String?   @map("provider_category") @db.VarChar(80)
+  providerCategoryId  String?   @map("provider_category_id") @db.VarChar(20)
+  operationType       String?   @map("operation_type") @db.VarChar(60)
+  paymentMethod       String?   @map("payment_method") @db.VarChar(20)
+  merchantName        String?   @map("merchant_name") @db.VarChar(120)
+  mcc                 String?   @db.VarChar(8)
+  counterpartyName    String?   @map("counterparty_name") @db.VarChar(120)
+  counterpartyDocHash String?   @map("counterparty_doc_hash") @db.Char(64)
+  cardLast4           String?   @map("card_last4") @db.VarChar(8)
+  purchaseDate        DateTime? @map("purchase_date") @db.Date
+  providerBillId      String?   @map("provider_bill_id") @db.VarChar(64)
+  providerData        Json?     @map("provider_data")
+  contentHash         String?   @map("content_hash") @db.Char(64)
+  firstSeenAt         DateTime? @map("first_seen_at")
+  lastSeenAt          DateTime? @map("last_seen_at")
+  missingSince        DateTime? @map("missing_since")
+  userLockedFields    Json?     @map("user_locked_fields")
+  // Refund → the purchase it reverses (set by matching).
+  refundOfId          String?   @map("refund_of_id") @db.Uuid
+  // The owner looked at this item in the review list and dismissed it.
+  reviewDismissedAt   DateTime? @map("review_dismissed_at")
+  acknowledgedAt      DateTime? @map("acknowledged_at") // owner saw it in "Novas transações"; null = new
+  // Spent by the owner's family (e.g. on an additional card), not by the owner. Owner-set only;
+  // sync never changes it.
+  isFamily            Boolean   @default(false) @map("is_family")
+  // Why the transaction has its category: BANK (Pluggy category mapped), RULE, USER, PURCHASE
+  // (refund inherits the purchase's), MANUAL (typed entry).
+  categorySource      String?   @map("category_source") @db.VarChar(20)
+  ruleId              String?   @map("rule_id") @db.Uuid
+  createdAt         DateTime          @default(now()) @map("created_at")
+  updatedAt         DateTime          @updatedAt @map("updated_at")
+  deletedAt         DateTime?         @map("deleted_at")
+
+  account         Account          @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  category        Category?        @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  cardBill        CardBill?        @relation(fields: [cardBillId], references: [id], onDelete: SetNull)
+  installmentPlan InstallmentPlan? @relation(fields: [installmentPlanId], references: [id], onDelete: SetNull)
+  recurringRule   RecurringRule?   @relation(fields: [recurringRuleId], references: [id], onDelete: SetNull)
+  recurringSeries RecurringSeries? @relation(fields: [recurringSeriesId], references: [id], onDelete: SetNull)
+  transferOut     TransferLink?    @relation("TransferOut")
+  transferIn      TransferLink?    @relation("TransferIn")
+  billPayments    BillPayment[]
+
+  @@index([accountId, date])
+  @@index([date])
+  @@index([nature])
+  @@index([categoryId])
+  @@index([cardBillId])
+  @@index([installmentPlanId])
+  @@index([accountId, source, date])
+  @@index([refundOfId])
+  @@map("transactions")
+}
+
+// Both legs of a movement between own accounts (manual transfer, Pix between own
+// accounts, card bill payment). Each leg is a normal transaction in its own account.
+enum MatchOrigin {
+  MANUAL // created together by the owner
+  AUTO   // matched by Recta
+  RULE   // matched by a user rule
+}
+
+model TransferLink {
+  id               String      @id @default(uuid()) @db.Uuid
+  outTransactionId String      @unique @map("out_transaction_id") @db.Uuid
+  inTransactionId  String      @unique @map("in_transaction_id") @db.Uuid
+  matchedBy        MatchOrigin @default(MANUAL) @map("matched_by")
+  createdAt        DateTime    @default(now()) @map("created_at")
+
+  outTransaction Transaction @relation("TransferOut", fields: [outTransactionId], references: [id], onDelete: Cascade)
+  inTransaction  Transaction @relation("TransferIn", fields: [inTransactionId], references: [id], onDelete: Cascade)
+
+  @@map("transfer_links")
+}
+
+// ============================================================================
+// CREDIT CARD BILLS
+// ============================================================================
+
+enum BillOrigin {
+  INFERRED // computed by Recta from the card's closing/due days
+  PROVIDER // reported by the bank (M5)
+}
+
+// One bill per card and closing date. A card purchase belongs to exactly one bill
+// (Transaction.cardBillId), which removes any doubt about which bill it is in.
+model CardBill {
+  id            String     @id @default(uuid()) @db.Uuid
+  accountId     String     @map("account_id") @db.Uuid
+  periodStart   DateTime   @map("period_start") @db.Date // first day included
+  closingDate   DateTime   @map("closing_date") @db.Date // first day NOT included (next bill starts here)
+  dueDate       DateTime   @map("due_date") @db.Date
+  origin        BillOrigin @default(INFERRED)
+  providerTotal Decimal?   @map("provider_total") @db.Decimal(15, 2)
+  // Provider bill (GET /bills). Payments listed by the bank belong to the bill's own cycle
+  // (they settle the previous bill), so status comes from linked payment transactions instead.
+  pluggyBillId        String?  @unique @map("pluggy_bill_id") @db.VarChar(64)
+  minimumPayment      Decimal? @map("minimum_payment") @db.Decimal(15, 2)
+  allowsInstallments  Boolean? @map("allows_installments")
+  financeCharges      Json?    @map("finance_charges")
+  providerPayments    Json?    @map("provider_payments")
+  createdAt     DateTime   @default(now()) @map("created_at")
+  updatedAt     DateTime   @updatedAt @map("updated_at")
+
+  account      Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+  payments     BillPayment[]
+
+  @@unique([accountId, closingDate])
+  @@index([accountId, dueDate])
+  @@map("card_bills")
+}
+
+// Links the card-side leg of a bill payment to the bill it pays.
+model BillPayment {
+  id            String   @id @default(uuid()) @db.Uuid
+  billId        String   @map("bill_id") @db.Uuid
+  transactionId String   @map("transaction_id") @db.Uuid
+  amount        Decimal  @db.Decimal(15, 2) // positive
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  bill        CardBill    @relation(fields: [billId], references: [id], onDelete: Cascade)
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@unique([billId, transactionId])
+  @@map("bill_payments")
+}
+
+model InstallmentPlan {
+  id                String   @id @default(uuid()) @db.Uuid
+  // Stable key for plans recognized in bank data: account + purchase + description + count.
+  groupKey          String?  @unique @map("group_key") @db.Char(64)
+  accountId         String   @map("account_id") @db.Uuid
+  description       String?  @db.VarChar(255)
+  purchaseDate      DateTime @map("purchase_date") @db.Date
+  totalAmount       Decimal  @map("total_amount") @db.Decimal(15, 2) // positive
+  totalInstallments Int      @map("total_installments")
+  createdAt         DateTime @default(now()) @map("created_at")
+
+  account      Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  transactions Transaction[]
+
+  @@map("installment_plans")
+}
+
+// ============================================================================
+// PLANNING
+// ============================================================================
+
+enum RecurrenceFrequency {
+  DAILY
+  WEEKLY
+  BIWEEKLY
+  MONTHLY
+  YEARLY
+}
+
+// Expected movements typed by the owner. They feed forecasts; a transaction is only
+// created when the owner confirms one ("execute").
+model RecurringRule {
+  id          String              @id @default(uuid()) @db.Uuid
+  accountId   String              @map("account_id") @db.Uuid
+  categoryId  String?             @map("category_id") @db.Uuid
+  nature      TransactionNature
+  amount      Decimal             @db.Decimal(15, 2) // signed, like transactions
+  description String?             @db.VarChar(255)
+  frequency   RecurrenceFrequency
+  startDate   DateTime            @map("start_date") @db.Date
+  endDate     DateTime?           @map("end_date") @db.Date
+  nextDate    DateTime            @map("next_date") @db.Date
+  isActive    Boolean             @default(true) @map("is_active")
+  createdAt   DateTime            @default(now()) @map("created_at")
+  updatedAt   DateTime            @updatedAt @map("updated_at")
+
+  account      Account       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  category     Category?     @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  transactions Transaction[]
+
+  @@index([isActive, nextDate])
+  @@map("recurring_rules")
+}
+
+// categoryId = null means the "general" budget (all expenses or all income of the month).
+model Budget {
+  id         String       @id @default(uuid()) @db.Uuid
+  categoryId String?      @map("category_id") @db.Uuid
+  kind       CategoryKind
+  month      DateTime     @db.Date // first day of the month
+  limit      Decimal      @db.Decimal(15, 2)
+  createdAt  DateTime     @default(now()) @map("created_at")
+  updatedAt  DateTime     @updatedAt @map("updated_at")
+
+  category Category? @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@unique([categoryId, kind, month])
+  @@index([month])
+  @@map("budgets")
+}
+
+model SavingsGoal {
+  id            String    @id @default(uuid()) @db.Uuid
+  accountId     String?   @map("account_id") @db.Uuid
+  name          String    @db.VarChar(100)
+  targetAmount  Decimal   @map("target_amount") @db.Decimal(15, 2)
+  currentAmount Decimal   @default(0) @map("current_amount") @db.Decimal(15, 2)
+  targetDate    DateTime? @map("target_date") @db.Date
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  account Account? @relation(fields: [accountId], references: [id], onDelete: SetNull)
+
+  @@map("savings_goals")
+}
+
+// ============================================================================
+// NOTIFICATIONS AND AUDIT
+// ============================================================================
+
+enum NotificationType {
+  BUDGET_ALERT
+  TRANSACTION_REMINDER
+  GOAL_UPDATE
+  SYNC_ATTENTION
+  INSIGHT
+}
+
+enum NotificationStatus {
+  UNREAD
+  READ
+  ARCHIVED
+}
+
+model Notification {
+  id         String             @id @default(uuid()) @db.Uuid
+  type       NotificationType
+  status     NotificationStatus @default(UNREAD)
+  title      String
+  message    String
+  metadata   Json?
+  deepLink   String?            @map("deep_link")
+  readAt     DateTime?          @map("read_at")
+  archivedAt DateTime?          @map("archived_at")
+  expiresAt  DateTime?          @map("expires_at")
+  dedupeKey  String?            @unique @map("dedupe_key") @db.VarChar(200) // insights: one notification per finding
+  createdAt  DateTime           @default(now()) @map("created_at")
+  updatedAt  DateTime           @updatedAt @map("updated_at")
+
+  @@index([status])
+  @@index([type])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+enum AuditActor {
+  USER
+  SYNC
+  RULE
+  SYSTEM
+}
+
+// Who changed what. `diff` holds { field: [before, after] } or the created/deleted record.
+model AuditLog {
+  id        String     @id @default(uuid()) @db.Uuid
+  entity    String     @db.VarChar(50)
+  entityId  String     @map("entity_id") @db.Uuid
+  action    String     @db.VarChar(20)
+  actor     AuditActor
+  diff      Json?
+  createdAt DateTime   @default(now()) @map("created_at")
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+// ============================================================================
+// BANK CONNECTIONS (Pluggy)
+// ============================================================================
+
+enum ConnectionMode {
+  MEUPLUGGY // proxy item of a Meu Pluggy connection: refreshed daily by Pluggy, cannot be PATCHed
+  DIRECT    // item created by this app (Connect widget): can be refreshed on demand
+}
+
+// Health as Recta sees it, derived from the provider item status.
+enum ConnectionHealth {
+  OK             // last sync succeeded
+  SYNCING        // provider is collecting data
+  PARTIAL        // some products could not be collected
+  NEEDS_ACTION   // owner must reconnect or authorize (login error, consent revoked/expired, MFA)
+  ERROR          // provider or network failure; retried automatically
+  UNKNOWN        // not synced yet
+}
+
+// One Pluggy item = one connection to one institution.
+model Connection {
+  id                String           @id @default(uuid()) @db.Uuid
+  pluggyItemId      String           @unique @map("pluggy_item_id") @db.VarChar(64)
+  mode              ConnectionMode   @default(MEUPLUGGY)
+  connectorId       Int?             @map("connector_id")
+  institutionName   String?          @map("institution_name") @db.VarChar(120)
+  institutionLogo   String?          @map("institution_logo") @db.VarChar(500)
+  institutionColor  String?          @map("institution_color") @db.VarChar(9)
+  isOpenFinance     Boolean?         @map("is_open_finance")
+  health            ConnectionHealth @default(UNKNOWN)
+  providerStatus    String?          @map("provider_status") @db.VarChar(40)
+  executionStatus   String?          @map("execution_status") @db.VarChar(60)
+  statusDetail      Json?            @map("status_detail")
+  errorCode         String?          @map("error_code") @db.VarChar(80)
+  errorMessage      String?          @map("error_message")
+  providerUpdatedAt DateTime?        @map("provider_updated_at") // item.lastUpdatedAt
+  nextAutoSyncAt    DateTime?        @map("next_auto_sync_at")
+  consentExpiresAt  DateTime?        @map("consent_expires_at")
+  lastCheckAt       DateTime?        @map("last_check_at")       // last time Recta asked Pluggy
+  lastIngestAt      DateTime?        @map("last_ingest_at")      // last time data was imported
+  lastSuccessAt     DateTime?        @map("last_success_at")
+  isActive          Boolean          @default(true) @map("is_active")
+  createdAt         DateTime         @default(now()) @map("created_at")
+  updatedAt         DateTime         @updatedAt @map("updated_at")
+
+  accounts Account[]
+  syncRuns SyncRun[]
+  investments Investment[]
+
+  @@map("connections")
+}
+
+enum SyncTrigger {
+  SCHEDULE
+  MANUAL
+  STARTUP
+  CONNECT
+  LOGIN // the owner opened Recta
+  AFTER_PROVIDER_UPDATE // right after Pluggy's daily refresh of the item
+}
+
+enum SyncOutcome {
+  RUNNING
+  SUCCESS
+  NO_CHANGES
+  PARTIAL
+  FAILED
+  SKIPPED
+}
+
+// One sync attempt of one connection, with counters for transparency.
+model SyncRun {
+  id            String      @id @default(uuid()) @db.Uuid
+  connectionId  String      @map("connection_id") @db.Uuid
+  trigger       SyncTrigger
+  outcome       SyncOutcome @default(RUNNING)
+  startedAt     DateTime    @default(now()) @map("started_at")
+  finishedAt    DateTime?   @map("finished_at")
+  // { accountsCreated, accountsUpdated, transactionsCreated, ... }
+  counters      Json?
+  itemStatus    String?     @map("item_status") @db.VarChar(40)
+  executionStatus String?   @map("execution_status") @db.VarChar(60)
+  errorCode     String?     @map("error_code") @db.VarChar(80)
+  errorMessage  String?     @map("error_message")
+
+  connection Connection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@index([connectionId, startedAt])
+  @@map("sync_runs")
+}
+
+// Daily balance of an account as reported by the provider (net worth history, reconciliation).
+model BalanceSnapshot {
+  id                   String   @id @default(uuid()) @db.Uuid
+  accountId            String   @map("account_id") @db.Uuid
+  date                 DateTime @db.Date
+  balance              Decimal  @db.Decimal(15, 2)
+  availableCreditLimit Decimal? @map("available_credit_limit") @db.Decimal(15, 2)
+  createdAt            DateTime @default(now()) @map("created_at")
+  updatedAt            DateTime @updatedAt @map("updated_at")
+
+  account Account @relation(fields: [accountId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, date])
+  @@map("balance_snapshots")
+}
+
+// ============================================================================
+// CATEGORIZATION RULES
+// ============================================================================
+
+enum RuleOrigin {
+  USER    // written by the owner
+  LEARNED // created after the owner corrected the same merchant repeatedly
+}
+
+enum RuleDirection {
+  ANY
+  OUT // money out (expenses, purchases)
+  IN  // money in
+}
+
+// "If the description contains <pattern> → category / nature / family". Applied to bank
+// transactions in priority order (lower first); fields the owner edited are never touched.
+model CategorizationRule {
+  id               String             @id @default(uuid()) @db.Uuid
+  pattern          String             @db.VarChar(120) // normalized: upper case, no accents
+  direction        RuleDirection      @default(ANY)
+  accountId        String?            @map("account_id") @db.Uuid
+  minAmount        Decimal?           @map("min_amount") @db.Decimal(15, 2) // absolute value range (optional)
+  maxAmount        Decimal?           @map("max_amount") @db.Decimal(15, 2)
+  setCategoryId    String?            @map("set_category_id") @db.Uuid
+  setNature        TransactionNature? @map("set_nature")
+  setIsFamily      Boolean?           @map("set_is_family")
+  origin           RuleOrigin         @default(USER)
+  priority         Int                @default(100)
+  enabled          Boolean            @default(true)
+  hits             Int                @default(0)
+  lastHitAt        DateTime?          @map("last_hit_at")
+  createdAt        DateTime           @default(now()) @map("created_at")
+  updatedAt        DateTime           @updatedAt @map("updated_at")
+
+  @@index([enabled, priority])
+  @@map("categorization_rules")
+}
+
+// Things owned outside the banks (e.g. the car) or owed outside them (DEBT). Count in net worth (M8).
+enum ManualAssetKind {
+  VEHICLE
+  REAL_ESTATE
+  INVESTMENT
+  OTHER
+  DEBT
+}
+
+model ManualAsset {
+  id                String          @id @default(uuid()) @db.Uuid
+  name              String          @db.VarChar(100)
+  kind              ManualAssetKind @default(OTHER)
+  value             Decimal         @db.Decimal(15, 2) // latest valuation, always positive
+  valuedAt          DateTime        @map("valued_at") @db.Date
+  notes             String?
+  includeInNetWorth Boolean         @default(true) @map("include_in_net_worth")
+
+  // Financing paid in fixed installments (e.g. the car). The debt is what is left to pay.
+  installmentAmount Decimal?  @map("installment_amount") @db.Decimal(15, 2)
+  totalInstallments Int?      @map("total_installments")
+  paidInstallments  Int?      @map("paid_installments") // as told by the owner on paidCountedAt
+  paidCountedAt     DateTime? @map("paid_counted_at") @db.Date // payments from this day on are counted from the bank
+  firstDueDate      DateTime? @map("first_due_date") @db.Date
+  paymentPattern    String?   @map("payment_pattern") @db.VarChar(120) // bank description of the payment
+  lateFee           Decimal?  @map("late_fee") @db.Decimal(15, 2)
+  dailyInterest     Decimal?  @map("daily_interest") @db.Decimal(15, 2)
+  securedByAssetId  String?   @map("secured_by_asset_id") @db.Uuid
+
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  valuations ManualAssetValuation[]
+  securedBy  ManualAsset?  @relation("Collateral", fields: [securedByAssetId], references: [id], onDelete: SetNull)
+  securing   ManualAsset[] @relation("Collateral")
+
+  @@map("manual_assets")
+}
+
+model ManualAssetValuation {
+  id        String   @id @default(uuid()) @db.Uuid
+  assetId   String   @map("asset_id") @db.Uuid
+  value     Decimal  @db.Decimal(15, 2)
+  valuedAt  DateTime @map("valued_at") @db.Date
+  createdAt DateTime @default(now()) @map("created_at")
+
+  asset ManualAsset @relation(fields: [assetId], references: [id], onDelete: Cascade)
+
+  @@unique([assetId, valuedAt])
+  @@map("manual_asset_valuations")
+}
+
+// Series found in the bank history (M10): subscriptions, bills paid every month, salary.
+enum RecurringKind {
+  SUBSCRIPTION
+  BILL
+  INCOME
+}
+
+enum RecurringStatus {
+  SUGGESTED // found by Recta, not reviewed
+  CONFIRMED // the owner confirmed it
+  IGNORED   // the owner said it is not a recurrence
+}
+
+model RecurringSeries {
+  id             String          @id @default(uuid()) @db.Uuid
+  fingerprint    String          @unique @db.VarChar(200) // direction + merchant pattern
+  name           String          @db.VarChar(120)
+  pattern        String          @db.VarChar(120)
+  direction      RuleDirection
+  kind           RecurringKind
+  status         RecurringStatus @default(SUGGESTED)
+  accountId      String?         @map("account_id") @db.Uuid // where it was paid last
+  categoryId     String?         @map("category_id") @db.Uuid
+  cadenceDays    Int             @map("cadence_days") // 7, 14, 30 or 365
+  expectedAmount Decimal         @map("expected_amount") @db.Decimal(15, 2) // positive, recent median
+  minAmount      Decimal         @map("min_amount") @db.Decimal(15, 2)
+  maxAmount      Decimal         @map("max_amount") @db.Decimal(15, 2)
+  lastAmount     Decimal         @map("last_amount") @db.Decimal(15, 2)
+  previousAmount Decimal?        @map("previous_amount") @db.Decimal(15, 2) // before the last price change
+  priceChangedAt DateTime?       @map("price_changed_at") @db.Date
+  occurrences    Int
+  firstSeenAt    DateTime        @map("first_seen_at") @db.Date
+  lastSeenAt     DateTime        @map("last_seen_at") @db.Date
+  nextExpectedAt DateTime?       @map("next_expected_at") @db.Date
+  isActive       Boolean         @default(true) @map("is_active") // false when it stopped appearing
+  createdAt      DateTime        @default(now()) @map("created_at")
+  updatedAt      DateTime        @updatedAt @map("updated_at")
+
+  transactions Transaction[]
+
+  @@map("recurring_series")
+}
+
+// Investment positions from Pluggy /investments (M12). Count in net worth.
+model Investment {
+  id                 String    @id @default(uuid()) @db.Uuid
+  pluggyInvestmentId String    @unique @map("pluggy_investment_id") @db.VarChar(64)
+  connectionId       String    @map("connection_id") @db.Uuid
+  name               String    @db.VarChar(255)
+  type               String    @db.VarChar(40) // FIXED_INCOME, MUTUAL_FUND, SECURITY, EQUITY, ETF, COE, OTHER
+  subtype            String?   @db.VarChar(60)
+  issuer             String?   @db.VarChar(255)
+  balance            Decimal   @db.Decimal(15, 2) // current value as the institution reports it (net)
+  amountOriginal     Decimal?  @map("amount_original") @db.Decimal(15, 2) // invested
+  amountProfit       Decimal?  @map("amount_profit") @db.Decimal(15, 2)
+  rate               Decimal?  @db.Decimal(12, 4)
+  rateType           String?   @map("rate_type") @db.VarChar(40) // e.g. CDI, IPCA, PRE
+  dueDate            DateTime? @map("due_date") @db.Date
+  positionDate       DateTime? @map("position_date") @db.Date
+  status             String?   @db.VarChar(30)
+  isActive           Boolean   @default(true) @map("is_active") // false: fully withdrawn or no longer returned
+  includeInNetWorth  Boolean   @default(true) @map("include_in_net_worth")
+  providerData       Json?     @map("provider_data")
+  lastSeenAt         DateTime  @default(now()) @map("last_seen_at")
+  createdAt          DateTime  @default(now()) @map("created_at")
+  updatedAt          DateTime  @updatedAt @map("updated_at")
+
+  connection Connection           @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  snapshots  InvestmentSnapshot[]
+
+  @@map("investments")
+}
+
+model InvestmentSnapshot {
+  id           String   @id @default(uuid()) @db.Uuid
+  investmentId String   @map("investment_id") @db.Uuid
+  date         DateTime @db.Date
+  balance      Decimal  @db.Decimal(15, 2)
+
+  investment Investment @relation(fields: [investmentId], references: [id], onDelete: Cascade)
+
+  @@unique([investmentId, date])
+  @@map("investment_snapshots")
+}
