@@ -60,8 +60,11 @@ export const Modal = ({
     first?.focus({ preventScroll: true });
 
     const onKey = (e: KeyboardEvent) => {
+      // With one dialog over another, only the one on top reacts.
+      const dialogs = document.querySelectorAll('[role="dialog"][aria-modal="true"]');
+      if (dialogs[dialogs.length - 1] !== panel) return;
       if (e.key === 'Escape' && dismissible) {
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         onCloseRef.current();
         return;
       }

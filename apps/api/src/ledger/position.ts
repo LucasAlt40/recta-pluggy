@@ -11,7 +11,8 @@ import { prisma } from '../shared/db/prisma.js';
 import { healthMessage } from '../sync/health.js';
 import { currentValue, financingStatus } from './financing.js';
 import { balancesFor, providerCardDebt } from './balances.js';
-import { billTotals } from './bills.js';
+import { billForMonth, billMonth, billTotals, billWindowFor } from './bills.js';
+import { pendingEffects, type PendingEffects } from './pending.js';
 import { addDays, addMonths, monthKey, monthRange, shiftMonthKey, today, toYmd } from './dates.js';
 import { dec, num, ZERO, type Money } from './money.js';
 import { monthTotals } from './reports.js';
@@ -213,6 +214,15 @@ export async function monthViews(db: Db, month: string) {
  * balance is not counted twice.
  */
 export async function upcomingBills(db: Db) {
+  const rows = await billsWithPending(db, { byAccount: new Map(), cardLimit: new Map(), bills: new Map() });
+  return rows.map(({ expectedTotal: _expected, ...bill }) => bill);
+}
+
+/**
+ * The same bills plus the ones that only have pending entries (total 0). `expectedTotal` is what
+ * the bill should ask for once the bank shows the pending entries.
+ */
+export async function billsWithPending(db: Db, effects: PendingEffects) {
   const now = today();
   const cards = await db.account.findMany({
     where: { type: 'CREDIT', isActive: true },
@@ -223,16 +233,21 @@ export async function upcomingBills(db: Db) {
     accountName: string;
     institution: string | null;
     billId: string;
+    /** Reference month ("YYYY-MM"); empty when the bank sends no bills. */
+    month: string;
     closingDate: string;
     dueDate: string;
     total: number;
+    expectedTotal: number;
     status: string;
     isClosed: boolean;
     minimumPayment: number | null;
     /** The bank reports debt but no bills or purchases (e.g. PicPay): amount is the total debt. */
     noBillData?: boolean;
   }> = [];
+  const expectedOf = (due: Money, change: Money) => num(Prisma.Decimal.max(ZERO, due.add(change)));
   for (const card of cards) {
+    const changes = effects.bills.get(card.id);
     const bills = await db.cardBill.findMany({ where: { accountId: card.id, dueDate: { gte: addDays(now, -10) } }, orderBy: { closingDate: 'asc' } });
     // The bank sends neither purchases nor bills for this card (e.g. PicPay): show its total debt.
     const noBillData =
@@ -243,15 +258,18 @@ export async function upcomingBills(db: Db) {
       (await db.transaction.count({ where: { accountId: card.id, deletedAt: null } })) === 0;
     if (noBillData) {
       const debt = providerCardDebt({ ...card, providerBalance: card.providerBalance! });
-      if (debt.gt(0)) {
+      const expectedTotal = expectedOf(debt, (effects.cardLimit.get(card.id) ?? ZERO).neg());
+      if (debt.gt(0) || expectedTotal > 0) {
         out.push({
           accountId: card.id,
           accountName: card.name,
           institution: card.connection?.institutionName ?? null,
           billId: `debt-${card.id}`,
+          month: '',
           closingDate: '',
           dueDate: '',
           total: num(debt),
+          expectedTotal,
           status: 'OPEN',
           isClosed: false,
           minimumPayment: card.minimumPayment ? num(card.minimumPayment) : null,
@@ -261,27 +279,59 @@ export async function upcomingBills(db: Db) {
       continue;
     }
     let closedUnpaid = false;
+    const seen = new Set<string>();
     for (const bill of bills) {
       const isClosed = bill.closingDate.getTime() <= now.getTime();
       const t = await billTotals(db, card, bill);
       let total = t.total;
-      if (!isClosed && closedUnpaid) total = Prisma.Decimal.max(ZERO, t.total.sub(t.previousBalance));
-      if (t.status !== 'PAID' && total.gt(0)) {
+      let due = t.due;
+      if (!isClosed && closedUnpaid) {
+        total = Prisma.Decimal.max(ZERO, t.total.sub(t.previousBalance));
+        due = t.due.sub(t.previousBalance);
+      }
+      const month = billMonth(bill, card);
+      const change = changes?.get(month)?.owed ?? ZERO;
+      seen.add(month);
+      const owes = t.status !== 'PAID' && total.gt(0);
+      const expectedTotal = change.isZero() ? num(total) : expectedOf(due, change);
+      if (owes || (!change.isZero() && expectedTotal > 0)) {
         out.push({
           accountId: card.id,
           accountName: card.name,
           institution: card.connection?.institutionName ?? null,
           billId: bill.id,
+          month,
           closingDate: toYmd(bill.closingDate),
           dueDate: toYmd(bill.dueDate),
           total: num(total),
+          expectedTotal,
           status: t.status,
           isClosed,
           minimumPayment: bill.minimumPayment ? num(bill.minimumPayment) : null,
         });
-        if (isClosed) closedUnpaid = true;
+        if (isClosed && owes) closedUnpaid = true;
       }
       if (!isClosed) break; // only the current open bill
+    }
+    // Bills that exist only because of pending entries (nothing from the bank in them yet).
+    const openMonth = billWindowFor(card, now).month;
+    for (const [month, change] of changes ?? []) {
+      if (seen.has(month) || month > openMonth || change.owed.lte(0)) continue;
+      const bill = await billForMonth(db, card, month);
+      out.push({
+        accountId: card.id,
+        accountName: card.name,
+        institution: card.connection?.institutionName ?? null,
+        billId: `pending-${card.id}-${month}`,
+        month,
+        closingDate: toYmd(bill.closingDate),
+        dueDate: toYmd(bill.dueDate),
+        total: 0,
+        expectedTotal: num(change.owed),
+        status: bill.closingDate.getTime() <= now.getTime() ? 'CLOSED' : 'OPEN',
+        isClosed: bill.closingDate.getTime() <= now.getTime(),
+        minimumPayment: null,
+      });
     }
   }
   // Cards without bill data go last (no due date).
@@ -402,14 +452,16 @@ export async function financings(db: Db) {
 }
 
 export async function position(db: Db, month: string) {
-  const [worth, history, views, bills, commitments, connections, average] = [
+  const effects = await pendingEffects(db);
+  const [worth, history, views, bills, expectedBills, commitments, connections, average] = [
     await netWorth(db),
     await netWorthHistory(db),
     await monthViews(db, month),
     await upcomingBills(db),
+    await billsWithPending(db, effects),
     await installmentCommitments(db),
     await connectionFreshness(db),
     await historicalAverage(db, month),
   ];
-  return { netWorth: worth, netWorthHistory: history, month: views, upcomingBills: bills, commitments: { ...commitments, byCard: undefined }, connections, historicalAverage: average, financings: await financings(db) };
+  return { netWorth: worth, netWorthHistory: history, month: views, upcomingBills: bills, expectedBills, commitments: { ...commitments, byCard: undefined }, connections, historicalAverage: average, financings: await financings(db) };
 }

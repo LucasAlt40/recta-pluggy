@@ -1,7 +1,9 @@
 import { fromApiTransaction, isTransaction, type ApiTransaction } from '../utils/apiTransaction';
 import { transferTitle } from '../utils/transferLabel';
 import { SegmentedControl, Skeleton, SkeletonRow } from '../components/ui';
-import { useState, useMemo, useCallback, useEffect } from 'react';
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import { PendingSection } from '../components/pending/PendingSection';
+import { usePendingUi } from '../components/pending/PendingProvider';
 import type React from 'react';
 import { useTransactions as useTransactionsContext } from '../context/TransactionsContext';
 import { useCommandMenu } from '../context/CommandMenuContext';
@@ -232,48 +234,16 @@ const Transactions = () => {
     transactionId: null,
   });
 
+  const { register } = usePendingUi();
+  const registerRef = useRef(register);
+  registerRef.current = register;
+
   useEffect(() => {
-    const handleNewTransaction = () => {
-      setEditingTransaction(null);
-      setIsModalOpen(true);
-    };
+    const handleNewTransaction = () => registerRef.current();
     registerHandler('newTransaction', handleNewTransaction);
-    
-    // Escuta eventos do onboarding
-    const handleTriggerCommand = (event: CustomEvent) => {
-      if (event.detail?.handlerKey === 'newTransaction') {
-        handleNewTransaction();
-        // Verifica se há um tipo de transação pendente no sessionStorage
-        const pendingType = sessionStorage.getItem('pendingTransactionType');
-        if (pendingType && (pendingType === TransactionType.INCOME || pendingType === TransactionType.EXPENSE)) {
-          sessionStorage.removeItem('pendingTransactionType');
-          // Define o tipo no modal através de um evento customizado
-          setTimeout(() => {
-            window.dispatchEvent(new CustomEvent('setTransactionType', { detail: { type: pendingType } }));
-          }, 100);
-        }
-      }
-    };
-    
-    window.addEventListener('triggerCommandHandler', handleTriggerCommand as EventListener);
-    
-    // Verifica se há um tipo de transação pendente no sessionStorage ao carregar a página
-    const pendingType = sessionStorage.getItem('pendingTransactionType');
-    if (pendingType && (pendingType === TransactionType.INCOME || pendingType === TransactionType.EXPENSE)) {
-      sessionStorage.removeItem('pendingTransactionType');
-      // Aguarda um pouco para garantir que o modal está pronto
-      setTimeout(() => {
-        handleNewTransaction();
-        // Define o tipo no modal através de um evento customizado
-        setTimeout(() => {
-          window.dispatchEvent(new CustomEvent('setTransactionType', { detail: { type: pendingType } }));
-        }, 100);
-      }, 100);
-    }
     
     return () => {
       unregisterHandler('newTransaction');
-      window.removeEventListener('triggerCommandHandler', handleTriggerCommand as EventListener);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -552,8 +522,7 @@ const Transactions = () => {
   }, [accounts, t]);
 
   const handleAdd = (): void => {
-    setEditingTransaction(null);
-    setIsModalOpen(true);
+    register();
   };
 
   return (
@@ -581,9 +550,9 @@ const Transactions = () => {
             onClick={handleAdd}
             variant="primary"
             icon={Plus}
-            aria-label={t.newTransaction}
+            aria-label="Registrar"
           >
-            {t.newTransaction}
+            Registrar
           </PageButton>
         </div>
         {/* Mobile: layout customizado */}
@@ -592,9 +561,9 @@ const Transactions = () => {
             onClick={handleAdd}
             variant="primary"
             icon={Plus}
-            aria-label={t.newTransaction}
+            aria-label="Registrar"
           >
-            {t.newTransaction}
+            Registrar
           </PageButton>
           <div className="flex gap-2">
             <PageButton
@@ -622,6 +591,8 @@ const Transactions = () => {
           { value: 'scheduled', label: t.upcomingScheduled },
         ]}
       />
+
+      {activeTab === 'transactions' && <PendingSection showHistory className="mb-5" />}
 
       {/* Filtros */}
       <TransactionFilters

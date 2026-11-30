@@ -49,6 +49,9 @@ import { PageButton } from "../components/PageButton";
 import { AccountsSkeleton } from "../components/PageSkeletons";
 import { getAccountBalance } from "../utils/accountBalance";
 import TransactionModal from "../components/TransactionModal";
+import { PendingSection } from "../components/pending/PendingSection";
+import { usePendingUi } from "../components/pending/PendingProvider";
+import { expectedBalanceOf, hasPending } from "../utils/pending";
 import ConfirmModal from "../components/ConfirmModal";
 import { TransactionType, getCategoryIconName } from "../lib/enums";
 import { EmptyState } from "../components/EmptyState";
@@ -412,12 +415,9 @@ const Accounts = () => {
     setIsTransactionModalOpen(true);
   };
 
+  const { register } = usePendingUi();
   const handleNewTransaction = () => {
-    if (!selectedAccountId && accounts.length > 0) {
-      setSelectedAccountId(accounts[0].id || null);
-    }
-    setEditingTransaction(null);
-    setIsTransactionModalOpen(true);
+    register({ accountId: selectedAccountId });
   };
 
   const handleMarkAsPaid = async (id: string, paid: boolean): Promise<void> => {
@@ -501,7 +501,7 @@ const Accounts = () => {
           variant="primary"
           icon={Plus}
         >
-          {t.newTransaction}
+          Registrar
         </PageButton>
       </PageHeader>
 
@@ -525,6 +525,11 @@ const Accounts = () => {
           {t.totalAvailableBalance}
         </div>
         <MoneyText value={totalBalance} currency={baseCurrency} size="display" />
+        {accounts.some(hasPending) && (
+          <p className="mt-1 text-[15px] text-content-secondary">
+            Com pendentes: <MoneyText value={accounts.reduce((sum, a) => sum + expectedBalanceOf(a), 0)} currency={baseCurrency} className="text-content" />
+          </p>
+        )}
       </div>
 
       {selectedAccount && selectedAccountBalance ? (
@@ -547,6 +552,7 @@ const Accounts = () => {
 
           {/* Lista de Transações */}
           <div className="xl:col-span-2 space-y-6 order-2 xl:order-1">
+            <PendingSection accountIds={[selectedAccount.id!]} />
             <div>
               <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 mb-4">
                 <h2 className="font-rounded text-xl font-semibold text-content">

@@ -19,6 +19,8 @@ export interface UpcomingBill {
   accountName: string;
   institution: string | null;
   billId: string;
+  /** Reference month ("YYYY-MM"); empty when the bank sends no bills. */
+  month: string;
   closingDate: string;
   dueDate: string;
   total: number;
@@ -85,6 +87,8 @@ export interface Position {
     cash: { inflow: number; outflow: number; cardBillsPaid: number; result: number };
   };
   upcomingBills: UpcomingBill[];
+  /** The same bills with pending entries, plus the ones that only have pending entries. */
+  expectedBills: Array<UpcomingBill & { expectedTotal: number }>;
   commitments: { total: number; beyondHorizon: number; activePlans: number; months: Array<{ month: string; total: number; family: number; count: number }> };
   connections: ConnectionFreshness[];
   historicalAverage: HistoricalAverage | null;

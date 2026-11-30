@@ -32,7 +32,11 @@ import { EmptyState } from "../components/EmptyState";
 import { AccountsSkeleton } from "../components/PageSkeletons";
 import { useToastContext } from "../context/ToastContext";
 import TransactionModal from "../components/TransactionModal";
+import { PendingSection } from "../components/pending/PendingSection";
+import { usePendingUi } from "../components/pending/PendingProvider";
+import { hasPending } from "../utils/pending";
 import { CreditCardModal } from "../components/CreditCardModal";
+import { InvoiceBreakdown } from "../components/credit-cards/InvoiceBreakdown";
 import { PageButton } from "../components/PageButton";
 import ConfirmModal from "../components/ConfirmModal";
 import InstallmentDeleteModal from "../components/InstallmentDeleteModal";
@@ -213,15 +217,19 @@ const CreditCards = () => {
     let installments = 0;
     let future = 0;
     let installmentCount = 0;
-    let family = 0;
+    const mine = { purchases: 0, credits: 0, count: 0 };
+    const family = { purchases: 0, credits: 0, count: 0 };
     let familyCount = 0;
     for (const item of invoiceTransactions) {
       if (item.isBillPayment) continue;
       const value = item.type === TransactionType.INCOME ? -Math.abs(item.amount) : Math.abs(item.amount);
-      if (item.isFamily) {
-        family += value;
-        familyCount += 1;
+      const person = item.isFamily ? family : mine;
+      if (value < 0) person.credits -= value;
+      else {
+        person.purchases += value;
+        person.count += 1;
       }
+      if (item.isFamily) familyCount += 1; // what the Família filter lists, credits included
       if (isInstallment(item)) {
         installments += value;
         installmentCount += 1;
@@ -230,7 +238,7 @@ const CreditCards = () => {
         single += value;
       }
     }
-    return { single, installments, future, installmentCount, family, familyCount };
+    return { single, installments, future, installmentCount, mine, family, familyCount };
   }, [invoiceTransactions]);
 
   // Use invoice stats from backend
@@ -293,13 +301,9 @@ const CreditCards = () => {
     setSelectedMonth(new Date(y, m - 1, 1));
   }, [selectedAccountId, currentBills]);
 
+  const { register } = usePendingUi();
   const handleNewTransaction = () => {
-    // Se não tiver cartão selecionado, seleciona o primeiro
-    if (!selectedAccountId && creditCards.length > 0) {
-      setSelectedAccountId(creditCards[0].id || null);
-    }
-    setEditingTransaction(null);
-    setIsTransactionModalOpen(true);
+    register({ accountId: selectedAccountId ?? creditCards[0]?.id });
   };
 
   const handleEditTransaction = (transaction: Transaction) => {
@@ -511,7 +515,7 @@ const CreditCards = () => {
           variant="primary"
           icon={Plus}
         >
-          {t.newTransaction}
+          Registrar
         </PageButton>
       </PageHeader>
 
@@ -622,6 +626,11 @@ const CreditCards = () => {
                     <div className="text-[15px] font-rounded font-semibold tabular-nums text-positive">
                       {formatCurrency(cardDetails.available, baseCurrency)}
                     </div>
+                    {hasPending(selectedAccount) && selectedAccount.expectedAvailableLimit != null && (
+                      <div className="mt-1 text-xs text-content-secondary">
+                        com pendentes <MoneyText value={selectedAccount.expectedAvailableLimit} size="sm" className="!text-xs" />
+                      </div>
+                    )}
                   </div>
                   <div className="p-3 sm:p-4 rounded-xl bg-surface-sunken/70">
                     <div className="text-xs font-medium text-content-secondary mb-2">
@@ -689,9 +698,18 @@ const CreditCards = () => {
                       . A fatura e o limite usados são contados naquele cartão.
                     </p>
                   ) : selectedAccount.source === 'PLUGGY' ? (
-                    <p className="text-sm text-content-secondary">
-                      Cartão sincronizado com o banco: o pagamento da fatura aparece sozinho quando o banco informar.
-                    </p>
+                    <div className="space-y-3">
+                      <p className="text-sm text-content-secondary">
+                        O pagamento aparece sozinho quando o banco informar. Já pagou? Registre para ver o valor previsto.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => register({ kind: 'BILL_PAYMENT', toAccountId: selectedAccount.id })}
+                        className={buttonClasses({ variant: 'secondary', fullWidth: true })}
+                      >
+                        Já paguei a fatura
+                      </button>
+                    </div>
                   ) : invoiceStats.isPaid ? (
                     <button
                       onClick={() => setIsUndoModalOpen(true)}
@@ -717,6 +735,8 @@ const CreditCards = () => {
 
           {/* Card Summary (Lista de Transações) - Segundo no mobile (até 1280px) */}
           <div className="xl:col-span-2 space-y-6 order-2 xl:order-1">
+            {/* A card that shares this card's limit is counted here too. */}
+            <PendingSection accountIds={creditCards.filter((c) => c.id === selectedAccount.id || c.sharedLimitAccountId === selectedAccount.id).map((c) => c.id!)} />
             <div className="surface-card overflow-hidden">
               <div className="p-5 sm:p-6 border-b border-line-subtle flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="flex flex-col gap-2">
@@ -741,6 +761,11 @@ const CreditCards = () => {
                   <div className="text-2xl font-rounded font-semibold tabular-nums text-content">
                     {formatCurrency(invoiceStats.total, baseCurrency)}
                   </div>
+                  {invoiceData?.expectedTotal !== undefined && Math.abs(invoiceData.expectedTotal - invoiceStats.total) > 0.004 && (
+                    <div className="text-[13px] text-content-secondary">
+                      com pendentes <MoneyText value={invoiceData.expectedTotal} currency={baseCurrency} size="sm" />
+                    </div>
+                  )}
                   {/* What this month alone added, without the carried-over balance (fdbk #176) */}
                   {invoiceStats.previousBalance !== 0 && (
                     <div className="text-xs text-content-secondary">
@@ -807,34 +832,17 @@ const CreditCards = () => {
                         { value: 'family', label: `Família${invoiceSplit.familyCount ? ` (${invoiceSplit.familyCount})` : ''}` },
                       ]}
                     />
-                    <div className="grid grid-cols-3 gap-2 text-center">
-                      <div className="min-w-0 rounded-xl bg-surface-sunken/70 px-1 py-2 sm:px-2">
-                        <div className="text-[11px] font-medium text-content-tertiary">À vista</div>
-                        <div className="font-rounded text-[13px] sm:text-[14px] font-semibold tabular-nums whitespace-nowrap text-content">{formatCurrency(invoiceSplit.single, baseCurrency)}</div>
-                      </div>
-                      <div className="min-w-0 rounded-xl bg-surface-sunken/70 px-1 py-2 sm:px-2">
-                        <div className="text-[11px] font-medium text-content-tertiary">Parcelas</div>
-                        <div className="font-rounded text-[13px] sm:text-[14px] font-semibold tabular-nums whitespace-nowrap text-content">{formatCurrency(invoiceSplit.installments, baseCurrency)}</div>
-                      </div>
-                      <div className="min-w-0 rounded-xl bg-surface-sunken/70 px-1 py-2 sm:px-2" title="Soma das parcelas que ainda vão cair nas próximas faturas">
-                        <div className="truncate text-[11px] font-medium text-content-tertiary">A vencer</div>
-                        <div className="font-rounded text-[13px] sm:text-[14px] font-semibold tabular-nums whitespace-nowrap text-warning">{formatCurrency(invoiceSplit.future, baseCurrency)}</div>
-                      </div>
-                    </div>
-                    {/* Why the parts add up to less than the bill: the credit in this list paid the previous one. */}
-                    {invoiceStats.creditToPrevious > 0.005 && (
-                      <p className="text-center text-[12px] text-content-secondary">
-                        À vista e parcelas já descontam um crédito de{' '}
-                        <span className="font-semibold tabular-nums text-content">{formatCurrency(invoiceStats.creditToPrevious, baseCurrency)}</span>
-                        {' '}que foi usado na fatura anterior e não reduz esta.
-                      </p>
-                    )}
-                    {invoiceSplit.familyCount > 0 && (
-                      <p className="text-center text-[12px] text-content-secondary">
-                        Família nesta fatura: <span className="font-semibold tabular-nums text-content">{formatCurrency(invoiceSplit.family, baseCurrency)}</span>
-                        {' · '}seus gastos: <span className="font-semibold tabular-nums text-content">{formatCurrency(invoiceSplit.single + invoiceSplit.installments - invoiceSplit.family, baseCurrency)}</span>
-                      </p>
-                    )}
+                    <InvoiceBreakdown
+                      single={invoiceSplit.single}
+                      installments={invoiceSplit.installments}
+                      future={invoiceSplit.future}
+                      mine={invoiceSplit.mine}
+                      family={invoiceSplit.family}
+                      previousBalance={invoiceStats.previousBalance}
+                      payments={invoiceStats.incomes}
+                      creditToPrevious={invoiceStats.creditToPrevious}
+                      total={invoiceStats.total}
+                    />
                   </div>
                 )}
 

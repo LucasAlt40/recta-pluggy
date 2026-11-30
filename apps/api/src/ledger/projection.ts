@@ -2,8 +2,9 @@
  * Cash projection: how much is left in the bank accounts at the end of this
  * month and the next, day by day.
  *
- * Start: today's balance of the bank accounts (as the banks report it). Then, in date order:
- * - card bills to pay (the open bill as it is now — it may still grow until it closes);
+ * Start: today's balance of the bank accounts (as the banks report it) plus what is pending
+ * (M13). Expected movements a pending entry stands for are left out. Then, in date order:
+ * - card bills to pay, pending purchases and payments included (the open bill as it is now — it may still grow until it closes);
  * - later bills of each card estimated as installments already booked + the card's subscriptions;
  * - financing installments;
  * - recurring series paid from the bank accounts (salary, bills, debit subscriptions), unless the
@@ -11,13 +12,14 @@
  * - the owner's manual forecasts (recurring rules).
  * Day-to-day spending that is not recurring is not projected.
  */
-import type { Prisma } from '../generated/prisma/client.js';
+import type { Account, PendingKind, Prisma } from '../generated/prisma/client.js';
 import { prisma } from '../shared/db/prisma.js';
 import { nextOccurrence } from '../modules/recurring-transactions/recurring-transactions.routes.js';
 import { addDays, addMonths, daysInMonth, monthKey, parts, today, toYmd, utcDate } from './dates.js';
 import { financingStatus } from './financing.js';
-import { dec, num } from './money.js';
-import { historicalAverage, installmentCommitments, netWorth, upcomingBills } from './position.js';
+import { dec, num, type Money } from './money.js';
+import { occurrenceKey, pendingEffects, replacedOccurrences } from './pending.js';
+import { billsWithPending, historicalAverage, installmentCommitments, netWorth } from './position.js';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -59,6 +61,15 @@ export interface ProjectionEvent {
   note?: string;
 }
 
+/** An expected movement that a pending entry can stand for. */
+interface Occurrence {
+  ref: string;
+  /** Its own date; the event may be shown today when it is late. */
+  due: Date;
+  accountId: string | null;
+  event: ProjectionEvent;
+}
+
 const LATE_GRACE_DAYS = 10;
 
 const endOfMonth = (d: Date) => utcDate(parts(d).year, parts(d).month, daysInMonth(parts(d).year, parts(d).month));
@@ -67,14 +78,125 @@ const sameDayIn = (month: string, day: number) => {
   return utcDate(y, m, Math.min(day, daysInMonth(y, m)));
 };
 
+const horizonOf = (now: Date) => endOfMonth(addMonths(utcDate(parts(now).year, parts(now).month, 1), 1));
+
+/** Steps 3–5: what is expected to leave or enter the bank accounts, with where each one comes from. */
+async function expectedOccurrences(db: Db, now: Date, horizonEnd: Date): Promise<Occurrence[]> {
+  const out: Occurrence[] = [];
+  const add = (ref: string, due: Date, accountId: string | null, event: ProjectionEvent) => out.push({ ref, due, accountId, event });
+
+  // 3. Financings.
+  const financed = await db.manualAsset.findMany({ where: { installmentAmount: { not: null } } });
+  for (const f of financed) {
+    const st = await financingStatus(db, f, now);
+    if (!st?.next) continue;
+    let n = st.next.number;
+    let due = new Date(`${st.next.dueDate}T00:00:00Z`);
+    let first = true;
+    while (n <= st.totalInstallments) {
+      const date = due.getTime() < now.getTime() ? now : due;
+      if (date.getTime() > horizonEnd.getTime()) break;
+      add(`FINANCING:${f.id}`, due, null, {
+        date: toYmd(date),
+        label: `${f.name} (${n}/${st.totalInstallments})`,
+        amount: -(first ? st.next.amountDue : st.installmentAmount),
+        kind: 'FINANCING',
+        estimated: false,
+        note: first && st.next.state === 'OVERDUE' ? `atrasada: inclui ${st.next.lateCharges.toFixed(2).replace('.', ',')} de encargos` : undefined,
+      });
+      first = false;
+      n += 1;
+      due = addMonths(f.firstDueDate!, n - 1);
+    }
+  }
+
+  // 4. Recurring series paid from the bank accounts.
+  const cards = await db.account.findMany({ where: { type: 'CREDIT', isActive: true }, select: { id: true } });
+  const bankSeries = await db.recurringSeries.findMany({
+    where: { isActive: true, status: { not: 'IGNORED' }, OR: [{ accountId: null }, { accountId: { notIn: cards.map((c) => c.id) } }] },
+  });
+  for (const s of bankSeries) {
+    if (!s.nextExpectedAt) continue;
+    let next = s.nextExpectedAt;
+    let due = next;
+    // Late by a few days: still expected (today). Later than that: skip to the next cycle.
+    if (next.getTime() < now.getTime()) {
+      next = now.getTime() - next.getTime() <= LATE_GRACE_DAYS * 86_400_000 ? now : addMonths(next, s.cadenceDays >= 360 ? 12 : 1);
+      if (next !== now) due = next;
+    }
+    const day = parts(s.nextExpectedAt).day;
+    while (next.getTime() <= horizonEnd.getTime()) {
+      if (next.getTime() >= now.getTime()) {
+        add(`SERIES:${s.id}`, due, s.accountId, {
+          date: toYmd(next),
+          label: s.name,
+          amount: s.direction === 'IN' ? num(s.expectedAmount) : -num(s.expectedAmount),
+          kind: 'RECURRING',
+          estimated: s.kind !== 'SUBSCRIPTION',
+          note: s.status === 'SUGGESTED' ? 'recorrência encontrada pelo Recta' : undefined,
+        });
+      }
+      if (s.cadenceDays >= 360) break;
+      next = sameDayIn(monthKey(addMonths(utcDate(parts(next).year, parts(next).month, 1), 1)), day);
+      due = next;
+    }
+  }
+
+  // 5. Manual forecasts.
+  const rules = await db.recurringRule.findMany({ where: { isActive: true }, include: { account: { select: { type: true } } } });
+  for (const r of rules) {
+    if (r.account.type === 'CREDIT') continue; // lands in a card bill
+    let d = r.nextDate;
+    let guard = 0;
+    while (d.getTime() < now.getTime() && guard++ < 400) d = nextOccurrence(d, r.frequency);
+    while (d.getTime() <= horizonEnd.getTime() && (!r.endDate || d.getTime() <= r.endDate.getTime()) && guard++ < 800) {
+      add(`RULE:${r.id}`, d, r.accountId, { date: toYmd(d), label: r.description || 'Lançamento previsto', amount: num(r.amount), kind: 'FORECAST', estimated: false });
+      d = nextOccurrence(d, r.frequency);
+    }
+  }
+  return out;
+}
+
+const REPLACE_DAYS = 10;
+const REPLACE_DIFF = 0.1;
+
+/**
+ * Expected movements that a new pending entry may be (e.g. the rent registered before the bank
+ * shows it), closest first. Same direction and account, close amount and date, not taken yet.
+ */
+export async function replaceableFor(
+  db: Db,
+  entry: { account: Account; amount: Money; date: Date; kind: PendingKind },
+  now = today(),
+): Promise<Array<{ ref: string; date: string; label: string; amount: number }>> {
+  if (entry.account.type === 'CREDIT' || (entry.kind !== 'EXPENSE' && entry.kind !== 'INCOME')) return [];
+  const replaced = await replacedOccurrences(db);
+  const gap = (o: Occurrence) => Math.abs(o.due.getTime() - entry.date.getTime());
+  return (await expectedOccurrences(db, now, horizonOf(now)))
+    .filter(
+      (o) =>
+        !replaced.has(occurrenceKey(o.ref, o.due)) &&
+        (o.accountId === null || o.accountId === entry.account.id) &&
+        o.event.amount < 0 === entry.amount.isNegative() &&
+        dec(o.event.amount).sub(entry.amount).abs().lte(dec(o.event.amount).abs().mul(REPLACE_DIFF)) &&
+        gap(o) <= REPLACE_DAYS * 86_400_000,
+    )
+    .sort((a, b) => gap(a) - gap(b))
+    .map((o) => ({ ref: o.ref, date: toYmd(o.due), label: o.event.label, amount: o.event.amount }));
+}
+
 export async function projection(db: Db, now = today()) {
   const monthEnd = endOfMonth(now);
-  const horizonEnd = endOfMonth(addMonths(utcDate(parts(now).year, parts(now).month, 1), 1));
+  const horizonEnd = horizonOf(now);
   const inHorizon = (d: Date) => d.getTime() >= now.getTime() && d.getTime() <= horizonEnd.getTime();
   const events: ProjectionEvent[] = [];
 
   const worth = await netWorth(db);
   const startBalance = worth.groups.CASH;
+  const effects = await pendingEffects(db, now);
+  const cashIds = new Set(worth.items.filter((i) => i.kind === 'ACCOUNT' && i.group === 'CASH').map((i) => i.id));
+  const pendingCash = [...effects.byAccount].reduce((acc, [id, p]) => (cashIds.has(id) ? acc.add(p.amount) : acc), dec(0));
+  const expectedStartBalance = num(dec(startBalance).add(pendingCash));
 
   // Day-to-day spending (what is not a series, an installment, a loan or a forecast), from the
   // last 3 full months: debit/Pix leaves the accounts every week; card spending grows the bills.
@@ -82,7 +204,7 @@ export async function projection(db: Db, now = today()) {
   const cardDaysLeft = (closing: string) => Math.max(0, Math.round((new Date(`${closing}T00:00:00Z`).getTime() - now.getTime()) / 86_400_000));
 
   // 1. Card bills.
-  const bills = await upcomingBills(db);
+  const bills = await billsWithPending(db, effects);
   const coveredMonths = new Map<string, Set<string>>(); // card → due months already listed
   for (const b of bills) {
     if (b.noBillData) continue; // total debt, not a bill with a date: nothing to place in time
@@ -91,10 +213,11 @@ export async function projection(db: Db, now = today()) {
     coveredMonths.get(b.accountId)!.add(b.dueDate.slice(0, 7));
     const date = due.getTime() < now.getTime() ? now : due;
     if (!inHorizon(date)) continue;
+    if (b.isClosed && b.expectedTotal <= 0) continue; // paid, waiting for the bank
     events.push({
       date: toYmd(date),
       label: `Fatura ${b.accountName}`,
-      amount: -num(dec(b.total).add(b.isClosed ? 0 : (variable.cards.get(b.accountId) ?? 0) * (cardDaysLeft(b.closingDate) / 30))),
+      amount: -num(dec(b.expectedTotal).add(b.isClosed ? 0 : (variable.cards.get(b.accountId) ?? 0) * (cardDaysLeft(b.closingDate) / 30))),
       kind: 'CARD_BILL',
       estimated: !b.isClosed,
       note: b.isClosed
@@ -122,7 +245,8 @@ export async function projection(db: Db, now = today()) {
       if (!inHorizon(date)) continue;
       const installments = commitments.byCard.get(card.id)?.get(month) ?? dec(0);
       const subs = cardSeries.filter((s) => s.accountId === card.id && s.cadenceDays < 360).reduce((acc, s) => acc.add(s.expectedAmount), dec(0));
-      const total = installments.add(subs).add(variable.cards.get(card.id) ?? 0);
+      const pending = [...(effects.bills.get(card.id)?.values() ?? [])].filter((e) => monthKey(e.dueDate) === month).reduce((acc, e) => acc.add(e.owed), dec(0));
+      const total = installments.add(subs).add(variable.cards.get(card.id) ?? 0).add(pending);
       if (total.lte(0)) continue;
       events.push({
         date: toYmd(date),
@@ -135,70 +259,10 @@ export async function projection(db: Db, now = today()) {
     }
   }
 
-  // 3. Financings.
-  const financed = await db.manualAsset.findMany({ where: { installmentAmount: { not: null } } });
-  for (const f of financed) {
-    const st = await financingStatus(db, f, now);
-    if (!st?.next) continue;
-    let n = st.next.number;
-    let due = new Date(`${st.next.dueDate}T00:00:00Z`);
-    let first = true;
-    while (n <= st.totalInstallments) {
-      const date = due.getTime() < now.getTime() ? now : due;
-      if (date.getTime() > horizonEnd.getTime()) break;
-      events.push({
-        date: toYmd(date),
-        label: `${f.name} (${n}/${st.totalInstallments})`,
-        amount: -(first ? st.next.amountDue : st.installmentAmount),
-        kind: 'FINANCING',
-        estimated: false,
-        note: first && st.next.state === 'OVERDUE' ? `atrasada: inclui ${st.next.lateCharges.toFixed(2).replace('.', ',')} de encargos` : undefined,
-      });
-      first = false;
-      n += 1;
-      due = addMonths(f.firstDueDate!, n - 1);
-    }
-  }
-
-  // 4. Recurring series paid from the bank accounts.
-  const bankSeries = await db.recurringSeries.findMany({
-    where: { isActive: true, status: { not: 'IGNORED' }, OR: [{ accountId: null }, { accountId: { notIn: cards.map((c) => c.id) } }] },
-  });
-  for (const s of bankSeries) {
-    if (!s.nextExpectedAt) continue;
-    let next = s.nextExpectedAt;
-    // Late by a few days: still expected (today). Later than that: skip to the next cycle.
-    if (next.getTime() < now.getTime()) {
-      next = now.getTime() - next.getTime() <= LATE_GRACE_DAYS * 86_400_000 ? now : addMonths(next, s.cadenceDays >= 360 ? 12 : 1);
-    }
-    const day = parts(s.nextExpectedAt).day;
-    while (next.getTime() <= horizonEnd.getTime()) {
-      if (next.getTime() >= now.getTime()) {
-        events.push({
-          date: toYmd(next),
-          label: s.name,
-          amount: s.direction === 'IN' ? num(s.expectedAmount) : -num(s.expectedAmount),
-          kind: 'RECURRING',
-          estimated: s.kind !== 'SUBSCRIPTION',
-          note: s.status === 'SUGGESTED' ? 'recorrência encontrada pelo Recta' : undefined,
-        });
-      }
-      if (s.cadenceDays >= 360) break;
-      next = sameDayIn(monthKey(addMonths(utcDate(parts(next).year, parts(next).month, 1), 1)), day);
-    }
-  }
-
-  // 5. Manual forecasts.
-  const rules = await db.recurringRule.findMany({ where: { isActive: true }, include: { account: { select: { type: true } } } });
-  for (const r of rules) {
-    if (r.account.type === 'CREDIT') continue; // lands in a card bill
-    let d = r.nextDate;
-    let guard = 0;
-    while (d.getTime() < now.getTime() && guard++ < 400) d = nextOccurrence(d, r.frequency);
-    while (d.getTime() <= horizonEnd.getTime() && (!r.endDate || d.getTime() <= r.endDate.getTime()) && guard++ < 800) {
-      events.push({ date: toYmd(d), label: r.description || 'Lançamento previsto', amount: num(r.amount), kind: 'FORECAST', estimated: false });
-      d = nextOccurrence(d, r.frequency);
-    }
+  // 3–5. Financings, recurring series and the owner's forecasts, except what is already pending.
+  const replaced = await replacedOccurrences(db);
+  for (const o of await expectedOccurrences(db, now, horizonEnd)) {
+    if (!replaced.has(occurrenceKey(o.ref, o.due))) events.push(o.event);
   }
 
   // 6. Day-to-day spending from the accounts (debit, Pix), once a week.
@@ -214,8 +278,8 @@ export async function projection(db: Db, now = today()) {
 
   // Day by day.
   const days: Array<{ date: string; balance: number }> = [];
-  let balance = dec(startBalance);
-  let lowest = { date: toYmd(now), balance: startBalance };
+  let balance = dec(expectedStartBalance);
+  let lowest = { date: toYmd(now), balance: expectedStartBalance };
   let i = 0;
   const summary = (end: Date) => ({ date: toYmd(end), balance: 0, inflow: 0, outflow: 0 });
   const thisMonth = summary(monthEnd);
@@ -254,6 +318,7 @@ export async function projection(db: Db, now = today()) {
   return {
     today: toYmd(now),
     startBalance,
+    expectedStartBalance,
     events,
     days,
     thisMonth,

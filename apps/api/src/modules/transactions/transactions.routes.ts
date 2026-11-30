@@ -11,6 +11,7 @@ import { providerOpenBill } from '../../ledger/balances.js';
 import { findCategoryByName } from '../../ledger/categories.js';
 import { monthRange, today } from '../../ledger/dates.js';
 import { dec, num } from '../../ledger/money.js';
+import { pendingEffects } from '../../ledger/pending.js';
 import { categoryTotals, heatmap, monthlyRecap, pnlRows, rangeSummary } from '../../ledger/reports.js';
 import {
   counterpartOf,
@@ -362,7 +363,9 @@ export async function transactionRoutes(app: FastifyInstance) {
     const cards = await prisma.account.findMany({ where: { type: 'CREDIT', isActive: true } });
     // kind: CLOSED = closed, still to be paid; BILL = the bill being filled now; DEBT_ONLY = connected card whose bank sends neither
     // bills nor purchases (the total is the debt it reports); SHARED = counted on another card.
-    const data: Record<string, { month: string; total: number; status: string; dueDate: Date; kind: 'BILL' | 'CLOSED' | 'DEBT_ONLY' | 'SHARED'; sharedWithId: string | null }> = {};
+    const effects = await pendingEffects(prisma);
+    const expectedOf = (cardId: string, month: string, due: ReturnType<typeof dec>) => Math.max(0, num(due.add(effects.bills.get(cardId)?.get(month)?.owed ?? 0)));
+    const data: Record<string, { month: string; total: number; expectedTotal: number; status: string; dueDate: Date; kind: 'BILL' | 'CLOSED' | 'DEBT_ONLY' | 'SHARED'; sharedWithId: string | null }> = {};
     for (const card of cards) {
       // Right after closing, the new cycle is almost empty: it must not hide the bill to pay.
       const toPay = card.sharedLimitAccountId
@@ -375,7 +378,7 @@ export async function transactionRoutes(app: FastifyInstance) {
       for (const b of toPay) {
         const t = await billTotals(prisma, card, b);
         if (t.total.lte(0.005)) continue;
-        closed = { month: billMonth(b, card), total: num(t.total), status: t.status, dueDate: b.dueDate, kind: 'CLOSED', sharedWithId: null };
+        closed = { month: billMonth(b, card), total: num(t.total), expectedTotal: expectedOf(card.id, billMonth(b, card), t.due), status: t.status, dueDate: b.dueDate, kind: 'CLOSED', sharedWithId: null };
         break;
       }
       if (closed) {
@@ -386,16 +389,18 @@ export async function transactionRoutes(app: FastifyInstance) {
       const bill = await billForMonth(prisma, card, month);
       const totals = await billTotals(prisma, card, bill);
       let total = num(totals.total);
+      let expectedTotal = expectedOf(card.id, month, totals.due);
       let kind: 'BILL' | 'DEBT_ONLY' | 'SHARED' = card.sharedLimitAccountId ? 'SHARED' : 'BILL';
       // Connected card with nothing imported in the open bill (e.g. no bills at the institution).
       if (card.source === 'PLUGGY' && card.providerBalance !== null && totals.charges.isZero() && !card.sharedLimitAccountId) {
         const hasBills = await prisma.cardBill.count({ where: { accountId: card.id, origin: 'PROVIDER' } });
         if (!hasBills) {
           total = num(providerOpenBill({ providerBalance: card.providerBalance, minimumPayment: card.minimumPayment }));
+          expectedTotal = Math.max(0, num(dec(total).sub(effects.cardLimit.get(card.id) ?? 0)));
           kind = 'DEBT_ONLY';
         }
       }
-      data[card.id] = { month, total, status: totals.status, dueDate: bill.dueDate, kind, sharedWithId: card.sharedLimitAccountId };
+      data[card.id] = { month, total, expectedTotal, status: totals.status, dueDate: bill.dueDate, kind, sharedWithId: card.sharedLimitAccountId };
     }
     return { success: true, data };
   });
@@ -408,6 +413,8 @@ export async function transactionRoutes(app: FastifyInstance) {
 
     const bill = await billForMonth(prisma, card, month);
     const totals = await billTotals(prisma, card, bill);
+    const effects = await pendingEffects(prisma);
+    const pendingOwed = effects.bills.get(card.id)?.get(month)?.owed ?? dec(0);
     const charges = await prisma.transaction.findMany({
       where: { cardBillId: bill.id, deletedAt: null },
       orderBy: [{ date: 'desc' }, { createdAt: 'desc' }],
@@ -447,6 +454,7 @@ export async function transactionRoutes(app: FastifyInstance) {
           currentExpenses: num(open),
           currentPayments: 0,
           total: num(open),
+          expectedTotal: Math.max(0, num(open.sub(effects.cardLimit.get(card.id) ?? 0))),
           isPaid: false,
           paymentTransactions: [],
           invoiceTransactions: [],
@@ -473,6 +481,7 @@ export async function transactionRoutes(app: FastifyInstance) {
         currentExpenses: num(totals.charges),
         currentPayments: num(totals.payments),
         total: num(totals.total),
+        expectedTotal: Math.max(0, num(totals.due.add(pendingOwed))),
         isPaid: totals.status === 'PAID',
         paymentTransactions,
         invoiceTransactions,

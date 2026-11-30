@@ -1,3 +1,4 @@
+import { usePendingUi } from '../components/pending/PendingProvider';
 import { useState, useMemo, useEffect, useCallback } from 'react';
 import { useTransactions } from '../context/TransactionsContext';
 import { useI18n } from '../context/I18nContext';
@@ -14,7 +15,6 @@ import {
   format,
 } from 'date-fns';
 import { Plus, Minus, RotateCcw, Settings } from 'lucide-react';
-import { TransactionType } from '../lib/enums';
 import { useDemoBlur } from '../context/DemoBlurContext';
 import {
   SummaryCards,
@@ -42,6 +42,7 @@ const Dashboard = () => {
   const { loading } = useTransactions();
   const { t, locale } = useI18n();
   const navigate = useNavigate();
+  const { register } = usePendingUi();
   const { isBlurred } = useDemoBlur();
   const {
     preferences,
@@ -190,23 +191,8 @@ const Dashboard = () => {
   };
 
   // Handlers para atalhos rápidos
-  const handleQuickAddIncome = () => {
-    sessionStorage.setItem('pendingTransactionType', TransactionType.INCOME);
-    navigate('/app/transactions');
-    setTimeout(() => {
-      const event = new CustomEvent('triggerCommandHandler', { detail: { handlerKey: 'newTransaction' } });
-      window.dispatchEvent(event);
-    }, 200);
-  };
-
-  const handleQuickAddExpense = () => {
-    sessionStorage.setItem('pendingTransactionType', TransactionType.EXPENSE);
-    navigate('/app/transactions');
-    setTimeout(() => {
-      const event = new CustomEvent('triggerCommandHandler', { detail: { handlerKey: 'newTransaction' } });
-      window.dispatchEvent(event);
-    }, 200);
-  };
+  const handleQuickAddIncome = () => register({ kind: 'INCOME' });
+  const handleQuickAddExpense = () => register({ kind: 'EXPENSE' });
 
   const renderWidget = (widgetId: WidgetId) => {
     return (

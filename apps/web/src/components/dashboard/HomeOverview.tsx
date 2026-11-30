@@ -3,12 +3,12 @@
  * (with their totals), what is due and what is expected to come in. Always about today: the month
  * picker further down does not change these numbers.
  */
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale/pt-BR';
-import { AlertTriangle, ChevronRight, Eye, EyeOff } from 'lucide-react';
-import { BrandCard, Card, MoneyText, Skeleton, cardStyleFor, cn } from '../ui';
+import { AlertTriangle, ChevronRight, Eye, EyeOff, Plus } from 'lucide-react';
+import { BrandCard, Button, Card, MoneyText, Skeleton, cardStyleFor, cn } from '../ui';
 import RectaMark from '../RectaMark';
 import { useDemoBlur } from '../../context/DemoBlurContext';
 import { useI18n } from '../../context/I18nContext';
@@ -17,11 +17,31 @@ import { usePosition, type UpcomingBill } from '../../hooks/api/usePosition';
 import { useProjection, type ProjectionEvent } from '../../hooks/api/useRecurringSeries';
 import { AccountType } from '../../lib/enums';
 import { getAccountBalance, getCreditCardUsage } from '../../utils/accountBalance';
-import { parseDateFromAPI } from '../../utils/format';
+import { usePending } from '../../hooks/api/usePending';
+import { usePendingUi } from '../pending/PendingProvider';
+import { parseDateFromAPI, plural } from '../../utils/format';
+import { expectedBalanceOf, hasPending } from '../../utils/pending';
 import type { Account } from '../../types';
 
 const dayMonth = (ymd: string) => format(parseDateFromAPI(ymd), 'dd/MM');
 const monthLong = (ymd: string) => format(parseDateFromAPI(ymd), 'MMMM', { locale: ptBR });
+
+/**
+ * Desktop: the cards of a column share its spare height, so both columns end on the same line.
+ * The rows absorb it (up to a limit, never smaller than their content).
+ */
+const FILL_CARD = 'lg:flex lg:shrink-0 lg:grow lg:flex-col';
+const FILL_LIST = 'lg:flex lg:grow lg:flex-col';
+const FILL_ROW = 'lg:max-h-20 lg:min-h-min lg:shrink-0 lg:grow';
+
+const wideQuery = () => window.matchMedia('(min-width: 1024px)');
+const onWideChange = (notify: () => void) => {
+  const query = wideQuery();
+  query.addEventListener('change', notify);
+  return () => query.removeEventListener('change', notify);
+};
+/** Same breakpoint as Tailwind's `lg`. */
+const useIsWide = () => useSyncExternalStore(onWideChange, () => wideQuery().matches);
 
 /** Card title with its total on the right and a link to the full screen. */
 function SectionHeader({ title, hint, to, total }: { title: string; hint?: string; to: string; total?: ReactNode }) {
@@ -55,7 +75,16 @@ function ColorMark({ account }: { account: Account }) {
   );
 }
 
-function BalanceHero({ total }: { total: number }) {
+/** Second line under a bank number: the same number with the pending entries. */
+function WithPending({ value, label = 'com pendentes' }: { value: number; label?: string }) {
+  return (
+    <span className="block whitespace-nowrap text-[12px] text-content-secondary">
+      {label} <MoneyText value={value} size="sm" className="!text-[12px]" />
+    </span>
+  );
+}
+
+function BalanceHero({ total, expected, pendingCount }: { total: number; expected: number; pendingCount: number }) {
   const { t } = useI18n();
   const { isBlurred, toggleBlur } = useDemoBlur();
   const { data: projection } = useProjection();
@@ -63,7 +92,7 @@ function BalanceHero({ total }: { total: number }) {
     <BrandCard className="sm:p-7">
       <RectaMark className="pointer-events-none absolute bottom-6 right-6 h-24 w-auto text-white" topColor="#FFFFFF" opacity={0.1} />
       <div className="relative flex items-center justify-between">
-        <p className="text-[15px] font-medium text-white/80">{t.availableBalance}</p>
+        <p className="text-[15px] font-medium text-white/80">Saldo nos bancos</p>
         <button
           type="button"
           onClick={toggleBlur}
@@ -74,9 +103,17 @@ function BalanceHero({ total }: { total: number }) {
         </button>
       </div>
       <MoneyText value={total} size="display" animate className="relative mt-1 block break-words text-white" />
+      {pendingCount > 0 && (
+        <p className="relative mt-2 text-[15px] text-white">
+          Com pendentes: <MoneyText value={expected} className="text-white" />{' '}
+          <Link to="/app/transactions#pendentes" className="whitespace-nowrap text-[13px] text-white/80 underline underline-offset-2">
+            {plural(pendingCount, 'pendente', 'pendentes')}
+          </Link>
+        </p>
+      )}
       {projection && (
         <p className="relative mt-2 text-[13px] text-white/80">
-          Previsto para o fim de {monthLong(projection.thisMonth.date)}:{' '}
+          Projeção para o fim de {monthLong(projection.thisMonth.date)}:{' '}
           <MoneyText value={projection.thisMonth.balance} size="sm" className="text-white" />
         </p>
       )}
@@ -86,19 +123,22 @@ function BalanceHero({ total }: { total: number }) {
 
 function AccountsCard({ accounts }: { accounts: Account[] }) {
   return (
-    <Card padding="lg">
+    <Card padding="lg" className={cn(accounts.length > 0 && FILL_CARD)}>
       <SectionHeader title="Contas" to="/app/accounts" />
       {accounts.length === 0 ? (
         <p className="mt-3 text-sm text-content-secondary">Nenhuma conta cadastrada.</p>
       ) : (
-        <ul className="mt-2 divide-y divide-line-subtle">
+        <ul className={cn('mt-2 divide-y divide-line-subtle', FILL_LIST)}>
           {accounts.map((a) => (
-            <li key={a.id} className="flex items-center gap-3 py-2.5">
+            <li key={a.id} className={cn('flex items-center gap-3 py-2.5', FILL_ROW)}>
               <ColorMark account={a} />
               <span className="min-w-0 flex-1 line-clamp-2 text-[15px] leading-5 font-medium text-content" title={a.name}>
                 {a.name}
               </span>
-              <MoneyText value={getAccountBalance(a).availableBalance} className="shrink-0" />
+              <span className="shrink-0 text-end">
+                <MoneyText value={getAccountBalance(a).availableBalance} />
+                {hasPending(a) && <WithPending value={expectedBalanceOf(a)} />}
+              </span>
             </li>
           ))}
         </ul>
@@ -107,12 +147,23 @@ function AccountsCard({ accounts }: { accounts: Account[] }) {
   );
 }
 
-function BillLine({ bill }: { bill: UpcomingBill }) {
+type ExpectedBill = UpcomingBill & { expectedTotal: number };
+
+function BillAmount({ bill }: { bill: ExpectedBill }) {
+  return (
+    <span className="shrink-0 text-end">
+      <MoneyText value={bill.total} />
+      {bill.expectedTotal !== bill.total && <WithPending value={bill.expectedTotal} />}
+    </span>
+  );
+}
+
+function BillLine({ bill }: { bill: ExpectedBill }) {
   if (bill.noBillData) {
     return (
       <p className="flex items-baseline justify-between gap-3">
         <span className="text-[13px] text-content-secondary">Dívida total · banco não envia a fatura</span>
-        <MoneyText value={bill.total} className="shrink-0" />
+        <BillAmount bill={bill} />
       </p>
     );
   }
@@ -125,31 +176,35 @@ function BillLine({ bill }: { bill: UpcomingBill }) {
         {late ? ` · venceu ${dayMonth(bill.dueDate)}` : ` · vence ${dayMonth(bill.dueDate)}`}
         {bill.status === 'PARTIAL' ? ' · paga em parte' : ''}
       </span>
-      <MoneyText value={bill.total} className="shrink-0" />
+      <BillAmount bill={bill} />
     </p>
   );
 }
 
-function CardsCard({ cards, bills, debt }: { cards: Account[]; bills: UpcomingBill[]; debt: number }) {
+function CardsCard({ cards, bills, debt }: { cards: Account[]; bills: ExpectedBill[]; debt: number }) {
   const billsOf = (id?: string) => bills.filter((b) => b.accountId === id);
   const due = (id?: string) => billsOf(id)[0]?.dueDate || '9999';
   // Next due first; a card that shares another card's limit and has no bill adds nothing here.
   const rows = cards.filter((c) => billsOf(c.id).length > 0 || !c.sharedLimitAccountId).sort((a, b) => due(a.id).localeCompare(due(b.id)));
   const total = bills.filter((b) => !b.noBillData).reduce((sum, b) => sum + b.total, 0);
-  const limitAvailable = cards.filter((c) => !c.sharedLimitAccountId).reduce((sum, c) => sum + getCreditCardUsage(c).available, 0);
+  const expectedTotal = bills.filter((b) => !b.noBillData).reduce((sum, b) => sum + b.expectedTotal, 0);
+  const mainCards = cards.filter((c) => !c.sharedLimitAccountId);
+  const limitAvailable = mainCards.reduce((sum, c) => sum + getCreditCardUsage(c).available, 0);
+  const pendingLimit = mainCards.reduce((sum, c) => sum + ((c.expectedAvailableLimit ?? 0) - (c.availableLimit ?? 0)), 0);
+  const debtChange = mainCards.reduce((sum, c) => sum + ((c.expectedBalance ?? c.balance) - c.balance), 0);
 
   return (
-    <Card padding="lg">
+    <Card padding="lg" className={cn(cards.length > 0 && FILL_CARD)}>
       <SectionHeader title="Cartões" to="/app/credit-cards" />
       {cards.length === 0 ? (
         <p className="mt-3 text-sm text-content-secondary">Nenhum cartão cadastrado.</p>
       ) : (
         <>
-          <ul className="mt-2 divide-y divide-line-subtle">
+          <ul className={cn('mt-2 divide-y divide-line-subtle', FILL_LIST)}>
             {rows.map((card) => {
               const list = billsOf(card.id);
               return (
-                <li key={card.id} className="flex items-start gap-3 py-2.5">
+                <li key={card.id} className={cn('flex items-start gap-3 py-2.5 lg:items-center', FILL_ROW)}>
                   <ColorMark account={card} />
                   <div className="min-w-0 flex-1 space-y-0.5">
                     <p className="line-clamp-2 text-[15px] leading-5 font-medium text-content" title={card.name}>
@@ -168,15 +223,24 @@ function CardsCard({ cards, bills, debt }: { cards: Account[]; bills: UpcomingBi
           <dl className="mt-2 space-y-1.5 rounded-xl bg-surface-sunken px-3.5 py-3 text-[14px]">
             <div className="flex items-baseline justify-between gap-3">
               <dt className="font-medium text-content">Total das faturas</dt>
-              <dd><MoneyText value={total} size="lg" /></dd>
+              <dd className="text-end">
+                <MoneyText value={total} size="lg" />
+                {Math.abs(expectedTotal - total) > 0.004 && <WithPending value={expectedTotal} />}
+              </dd>
             </div>
             <div className="flex items-baseline justify-between gap-3 text-content-secondary">
               <dt>Total com parcelas futuras</dt>
-              <dd><MoneyText value={debt} size="sm" /></dd>
+              <dd className="text-end">
+                <MoneyText value={debt} size="sm" />
+                {Math.abs(debtChange) > 0.004 && <WithPending value={debt + debtChange} />}
+              </dd>
             </div>
             <div className="flex items-baseline justify-between gap-3 text-content-secondary">
               <dt>Limite disponível</dt>
-              <dd><MoneyText value={limitAvailable} size="sm" /></dd>
+              <dd className="text-end">
+                <MoneyText value={limitAvailable} size="sm" />
+                {Math.abs(pendingLimit) > 0.004 && <WithPending value={limitAvailable + pendingLimit} />}
+              </dd>
             </div>
           </dl>
         </>
@@ -200,16 +264,16 @@ function ScheduleCard({ title, hint, to, events, today, empty, children }: {
   const total = events.reduce((sum, e) => sum + Math.abs(e.amount), 0);
   const visible = all ? events : events.slice(0, VISIBLE_EVENTS);
   return (
-    <Card padding="lg">
+    <Card padding="lg" className={cn(events.length > 0 && FILL_CARD)}>
       <SectionHeader title={title} hint={hint} to={to} total={events.length > 0 && <MoneyText value={total} size="lg" />} />
       {events.length === 0 ? (
         <p className="mt-3 text-sm text-content-secondary">{empty}</p>
       ) : (
-        <ul className="mt-2 divide-y divide-line-subtle">
+        <ul className={cn('mt-2 divide-y divide-line-subtle', FILL_LIST)}>
           {visible.map((e, i) => {
             const isToday = e.date === today;
             return (
-              <li key={`${e.date}-${e.label}-${i}`} className="flex items-center gap-3 py-2.5">
+              <li key={`${e.date}-${e.label}-${i}`} className={cn('flex items-center gap-3 py-2.5', FILL_ROW)}>
                 <span
                   className={cn(
                     'w-12 shrink-0 rounded-lg py-1 text-center text-[12px] font-semibold tabular-nums',
@@ -234,7 +298,7 @@ function ScheduleCard({ title, hint, to, events, today, empty, children }: {
         </ul>
       )}
       {events.length > VISIBLE_EVENTS && (
-        <button type="button" onClick={() => setAll((v) => !v)} aria-expanded={all} className="mt-1 py-2 text-[13px] font-medium text-brand hover:underline">
+        <button type="button" onClick={() => setAll((v) => !v)} aria-expanded={all} className="mt-1 self-start py-2 text-[13px] font-medium text-brand hover:underline">
           {all ? 'Mostrar menos' : `Ver todos (${events.length})`}
         </button>
       )}
@@ -243,56 +307,52 @@ function ScheduleCard({ title, hint, to, events, today, empty, children }: {
   );
 }
 
-function Schedule() {
+function DebtsCard() {
   const { data: p, isLoading } = useProjection();
-  if (isLoading) {
-    return (
-      <>
-        <Skeleton className="h-[220px] rounded-xl" />
-        <Skeleton className="h-[220px] rounded-xl" />
-      </>
-    );
-  }
+  if (isLoading) return <Skeleton className="h-[220px] rounded-xl" />;
   if (!p) return <LoadError />;
-  // Card bills have their own section above; day-to-day spending is an average, not something due.
-  const toPay = p.events.filter((e) => e.amount < 0 && e.kind !== 'CARD_BILL' && e.kind !== 'VARIABLE');
-  const toReceive = p.events.filter((e) => e.amount > 0);
-  const until = `até ${dayMonth(p.nextMonth.date)}`;
   return (
-    <>
-      <ScheduleCard
-        title="Dívidas a vencer"
-        hint={`Fora as faturas · ${until}`}
-        to="/app/series"
-        events={toPay}
-        today={p.today}
-        empty="Nada a vencer além das faturas."
-      />
-      <ScheduleCard
-        title="A receber"
-        hint={`Previsto ${until}`}
-        to="/app/recurring"
-        events={toReceive}
-        today={p.today}
-        empty={
-          <>
-            Nenhum recebimento previsto.{' '}
-            <Link to="/app/recurring" className="font-medium text-brand hover:underline">Cadastrar em Lançamentos previstos</Link>
-          </>
-        }
-      >
-        {p.incomeGap && (
-          <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-warning/10 px-3 py-2 text-[13px] text-content">
-            <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
-            <span>
-              O próximo mês só tem <MoneyText value={p.incomeGap.expectedIncome} size="sm" className="!text-[13px]" /> previstos, mas sua média é{' '}
-              <MoneyText value={p.incomeGap.averageIncome} size="sm" className="!text-[13px]" />. Se o salário mudou, cadastre-o em{' '}
-              <Link to="/app/recurring" className="font-medium text-brand hover:underline">Lançamentos previstos</Link>.
-            </span>
-          </p>
-        )}
-      </ScheduleCard>
-    </>
+    <ScheduleCard
+      title="Dívidas a vencer"
+      hint={`Fora as faturas · até ${dayMonth(p.nextMonth.date)}`}
+      to="/app/series"
+      // Card bills have their own section above; day-to-day spending is an average, not something due.
+      events={p.events.filter((e) => e.amount < 0 && e.kind !== 'CARD_BILL' && e.kind !== 'VARIABLE')}
+      today={p.today}
+      empty="Nada a vencer além das faturas."
+    />
+  );
+}
+
+function IncomeCard() {
+  const { data: p, isLoading } = useProjection();
+  if (isLoading) return <Skeleton className="h-[220px] rounded-xl" />;
+  if (!p) return <LoadError />;
+  return (
+    <ScheduleCard
+      title="A receber"
+      hint={`Previsto até ${dayMonth(p.nextMonth.date)}`}
+      to="/app/recurring"
+      events={p.events.filter((e) => e.amount > 0)}
+      today={p.today}
+      empty={
+        <>
+          Nenhum recebimento previsto.{' '}
+          <Link to="/app/recurring" className="font-medium text-brand hover:underline">Cadastrar em Lançamentos previstos</Link>
+        </>
+      }
+    >
+      {p.incomeGap && (
+        <p className="mt-2 flex items-start gap-1.5 rounded-lg bg-warning/10 px-3 py-2 text-[13px] text-content">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+          <span>
+            O próximo mês só tem <MoneyText value={p.incomeGap.expectedIncome} size="sm" className="!text-[13px]" /> previstos, mas sua média é{' '}
+            <MoneyText value={p.incomeGap.averageIncome} size="sm" className="!text-[13px]" />. Se o salário mudou, cadastre-o em{' '}
+            <Link to="/app/recurring" className="font-medium text-brand hover:underline">Lançamentos previstos</Link>.
+          </span>
+        </p>
+      )}
+    </ScheduleCard>
   );
 }
 
@@ -316,6 +376,12 @@ export function HomeOverview() {
   );
   const cards = useMemo(() => accounts.filter((a) => a.type === AccountType.CREDIT), [accounts]);
   const total = bankAccounts.reduce((sum, a) => sum + getAccountBalance(a).availableBalance, 0);
+  const expected = bankAccounts.reduce((sum, a) => sum + expectedBalanceOf(a), 0);
+  // Only what touches a bank account; card purchases show up in the bills.
+  const { data: pending } = usePending('open');
+  const pendingCount = (pending?.entries ?? []).filter((e) => e.legs.some((l) => bankAccounts.some((a) => a.id === l.accountId) && (l.status === 'OPEN' || l.processing))).length;
+  const { register } = usePendingUi();
+  const isWide = useIsWide();
 
   if (loading) {
     return (
@@ -329,20 +395,42 @@ export function HomeOverview() {
     );
   }
 
+  const accountsCard = <AccountsCard accounts={bankAccounts} />;
+  const cardsCard = isLoading ? (
+    <Skeleton className="h-[220px] rounded-xl" />
+  ) : position ? (
+    <CardsCard cards={cards} bills={position.expectedBills} debt={Math.abs(position.netWorth.groups.CARD_DEBT)} />
+  ) : (
+    <LoadError />
+  );
+
   return (
     <div className="space-y-4">
-      <BalanceHero total={total} />
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-        <AccountsCard accounts={bankAccounts} />
-        {isLoading ? (
-          <Skeleton className="h-[220px] rounded-xl" />
-        ) : position ? (
-          <CardsCard cards={cards} bills={position.upcomingBills} debt={Math.abs(position.netWorth.groups.CARD_DEBT)} />
-        ) : (
-          <LoadError />
-        )}
-        <Schedule />
-      </div>
+      <BalanceHero total={total} expected={expected} pendingCount={pendingCount} />
+      <Button icon={Plus} fullWidth className="sm:w-auto" onClick={() => register()}>
+        Registrar
+      </Button>
+      {isWide ? (
+        // Two independent columns, so a short card never leaves a hole beside a tall one. With a
+        // list fully open ("Ver todos") the other column keeps its own height.
+        <div className="flex gap-4 has-[[aria-expanded=true]]:items-start">
+          <div className="flex min-w-0 flex-1 flex-col gap-4">
+            {accountsCard}
+            <DebtsCard />
+          </div>
+          <div className="flex min-w-0 flex-1 flex-col gap-4">
+            {cardsCard}
+            <IncomeCard />
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-4">
+          {accountsCard}
+          {cardsCard}
+          <DebtsCard />
+          <IncomeCard />
+        </div>
+      )}
     </div>
   );
 }

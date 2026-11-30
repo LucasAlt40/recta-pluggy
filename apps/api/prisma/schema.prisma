@@ -139,6 +139,7 @@ model Account {
   savingsGoals      SavingsGoal[]
   connection        Connection?       @relation(fields: [connectionId], references: [id], onDelete: SetNull)
   balanceSnapshots  BalanceSnapshot[]
+  pendingLegs       PendingLeg[]
 
   @@index([type])
   @@index([connectionId])
@@ -174,6 +175,7 @@ model Category {
   transactions   Transaction[]
   budgets        Budget[]
   recurringRules RecurringRule[]
+  pendingEntries PendingEntry[]
 
   @@unique([name, kind])
   @@map("categories")
@@ -265,6 +267,8 @@ model Transaction {
   transferOut     TransferLink?    @relation("TransferOut")
   transferIn      TransferLink?    @relation("TransferIn")
   billPayments    BillPayment[]
+  pendingLeg      PendingLeg?
+  pendingRejections PendingMatchRejection[]
 
   @@index([accountId, date])
   @@index([date])
@@ -296,6 +300,91 @@ model TransferLink {
   inTransaction  Transaction @relation("TransferIn", fields: [inTransactionId], references: [id], onDelete: Cascade)
 
   @@map("transfer_links")
+}
+
+// ============================================================================
+// PENDING ENTRIES (M13)
+// ============================================================================
+
+// What the owner says already happened and the bank has not shown yet. Kept apart from
+// Transaction on purpose: a pending entry only feeds the "with pending" numbers and can never
+// reach balances, bills, reports or budgets.
+enum PendingKind {
+  EXPENSE
+  INCOME // on a card: a refund
+  TRANSFER // between own connected accounts
+  BILL_PAYMENT
+}
+
+enum PendingLegStatus {
+  OPEN    // waiting for the bank
+  MATCHED // linked to the bank transaction
+  SETTLED // the owner said it already arrived, without a transaction to link
+  REMOVED // the owner removed it
+  EXPIRED // cleaned after the monthly deadline
+}
+
+model PendingEntry {
+  id           String      @id @default(uuid()) @db.Uuid
+  requestKey   String      @unique @map("request_key") @db.Uuid // a double tap creates one entry
+  kind         PendingKind
+  date         DateTime    @db.Date
+  amount       Decimal     @db.Decimal(15, 2) // positive, total of the purchase
+  installments Int         @default(1)
+  description  String?     @db.VarChar(255)
+  notes        String?
+  categoryId   String?     @map("category_id") @db.Uuid
+  isFamily     Boolean     @default(false) @map("is_family")
+  billMonth    String?     @map("bill_month") @db.VarChar(7) // BILL_PAYMENT: month of the bill it pays
+  // Expected movement this entry stands for (e.g. "SERIES:<id>" on its date): not projected again.
+  replacesRef   String?   @map("replaces_ref") @db.VarChar(60)
+  replacesDate  DateTime? @map("replaces_date") @db.Date
+  replacesLabel String?   @map("replaces_label") @db.VarChar(255)
+  // Month whose notice covers this entry: from its last day to the 5th of the next month.
+  reviewMonth  String      @map("review_month") @db.VarChar(7)
+  createdAt    DateTime    @default(now()) @map("created_at")
+  updatedAt    DateTime    @updatedAt @map("updated_at")
+
+  category Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  legs     PendingLeg[]
+
+  @@map("pending_entries")
+}
+
+// One per account involved: transfers and bill payments have two, each closed on its own.
+model PendingLeg {
+  id            String           @id @default(uuid()) @db.Uuid
+  entryId       String           @map("entry_id") @db.Uuid
+  accountId     String           @map("account_id") @db.Uuid
+  amount        Decimal          @db.Decimal(15, 2) // signed, like transactions
+  status        PendingLegStatus @default(OPEN)
+  transactionId String?          @unique @map("transaction_id") @db.Uuid
+  matchedBy     MatchOrigin?     @map("matched_by")
+  closedAt      DateTime?        @map("closed_at")
+  undoData      Json?            @map("undo_data") // what the match copied to the transaction
+  expirySeenAt  DateTime?        @map("expiry_seen_at")
+
+  entry       PendingEntry @relation(fields: [entryId], references: [id], onDelete: Cascade)
+  account     Account      @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  transaction Transaction? @relation(fields: [transactionId], references: [id], onDelete: SetNull)
+  rejections  PendingMatchRejection[]
+
+  @@index([entryId])
+  @@index([status, accountId])
+  @@map("pending_legs")
+}
+
+// A pair the owner refused or undid: never matched or suggested again.
+model PendingMatchRejection {
+  legId         String   @map("leg_id") @db.Uuid
+  transactionId String   @map("transaction_id") @db.Uuid
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  leg         PendingLeg  @relation(fields: [legId], references: [id], onDelete: Cascade)
+  transaction Transaction @relation(fields: [transactionId], references: [id], onDelete: Cascade)
+
+  @@id([legId, transactionId])
+  @@map("pending_match_rejections")
 }
 
 // ============================================================================

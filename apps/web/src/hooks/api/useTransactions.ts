@@ -611,6 +611,7 @@ export interface CreditCardInvoiceResponse {
   currentExpenses: number;
   currentPayments: number;
   total: number;
+  expectedTotal?: number;
   previousBalance: number;
   isPaid: boolean;
   paymentTransactions: Transaction[];
@@ -632,6 +633,7 @@ export interface CreditCardInvoiceParams {
 export interface CurrentCardBill {
   month: string; // "YYYY-MM": reference month of this bill
   total: number;
+  expectedTotal: number;
   status: string;
   dueDate: string;
   /** CLOSED: closed and still to be paid · BILL: the bill being filled now · DEBT_ONLY: the bank sends no bills, total is the debt · SHARED: counted on another card. */

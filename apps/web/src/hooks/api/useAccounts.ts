@@ -11,6 +11,9 @@ export interface Account {
   type: AccountType;
   /** MANUAL or PLUGGY (Open Finance: read-only, movements come from the bank). */
   source?: string;
+  pendingCount?: number;
+  expectedBalance?: number;
+  expectedAvailableLimit?: number | null;
   balance: number; // Legacy field
   totalBalance?: number;
   availableBalance?: number;

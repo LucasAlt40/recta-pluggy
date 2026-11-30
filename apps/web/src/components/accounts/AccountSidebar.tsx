@@ -3,6 +3,7 @@ import { getAccountBalance } from '../../utils/accountBalance';
 import { AccountActionsMenu } from '../AccountActionsMenu';
 import { AccountType } from '../../lib/enums';
 import { MoneyText, PaymentCard } from '../ui';
+import { expectedBalanceOf, hasPending } from '../../utils/pending';
 
 interface AccountSidebarProps {
   account: Account;
@@ -46,6 +47,13 @@ export const AccountSidebar = ({
         subtitle={t.currentBalance}
         amount={<MoneyText value={accountBalance.totalBalance} currency={baseCurrency} size="xl" className="text-white" />}
       />
+
+      {hasPending(account) && (
+        <div className="mt-4 flex items-baseline justify-between gap-3 rounded-xl bg-surface-sunken/70 px-4 py-3">
+          <span className="text-sm text-content-secondary">Com pendentes</span>
+          <MoneyText value={expectedBalanceOf(account)} currency={baseCurrency} />
+        </div>
+      )}
 
       {accountBalance.allocatedBalance > 0 && (
         <div className="grid grid-cols-2 gap-3 mt-4">

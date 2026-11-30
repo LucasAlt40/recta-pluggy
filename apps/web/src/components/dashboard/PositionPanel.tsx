@@ -197,6 +197,11 @@ function ProjectionCard() {
         <div>
           <p className="text-[12px] text-content-secondary">Hoje</p>
           <MoneyText value={p.startBalance} size="lg" className="!text-[15px] sm:!text-lg" />
+          {p.expectedStartBalance !== p.startBalance && (
+            <p className="text-[12px] text-content-tertiary">
+              com pendentes <MoneyText value={p.expectedStartBalance} size="sm" className="!text-[12px]" />
+            </p>
+          )}
         </div>
         <div>
           <p className="text-[12px] text-content-secondary">Fim de {month(p.thisMonth.date)}</p>

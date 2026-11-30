@@ -20,7 +20,13 @@ const inboxWhere = {
 export async function inboxRoutes(app: FastifyInstance) {
   app.get('/', async () => {
     const rows = await prisma.transaction.findMany({ where: inboxWhere, orderBy: [{ date: 'desc' }, { createdAt: 'desc' }], take: 200 });
-    return { success: true, data: { count: rows.length, transactions: await toApiTransactions(prisma, rows) } };
+    // Which of them closed a pending entry, so the owner can undo it.
+    const matched = await prisma.pendingLeg.findMany({
+      where: { status: 'MATCHED', transactionId: { in: rows.map((r) => r.id) } },
+      select: { id: true, transactionId: true, matchedBy: true, entry: { select: { description: true } } },
+    });
+    const pendingMatches = matched.map((m) => ({ legId: m.id, transactionId: m.transactionId!, matchedBy: m.matchedBy, description: m.entry.description }));
+    return { success: true, data: { count: rows.length, transactions: await toApiTransactions(prisma, rows), pendingMatches } };
   });
 
   /** Marks as seen the given transactions, or everything in the inbox. */

@@ -97,6 +97,7 @@ export interface BillTotals {
   payments: Money; // payments linked to this bill
   previousBalance: Money; // unpaid amount carried from earlier bills and the opening debt
   total: Money; // what is still due on this bill (never negative)
+  due: Money; // same, but negative when more was paid or credited than owed
   owed?: Money; // what the bill asked for before payments
   status: BillStatus;
 }
@@ -192,6 +193,7 @@ export async function billTotals(db: Db, card: Pick<Account, 'id' | 'openingBala
     payments: ownPayments,
     previousBalance: previousBalance.isNegative() ? ZERO : previousBalance,
     total,
+    due,
     status,
     owed: ownOwed,
   };

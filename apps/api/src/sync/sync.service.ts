@@ -9,6 +9,8 @@
  *
  * Meu Pluggy refreshes the bank data once a day; Recta only reads it. There is no PATCH here.
  */
+import { runPendingMatching } from '../ledger/pending-match.js';
+import { serialized } from './queue.js';
 import { SYNC_TX_TIMEOUT_MS } from './limits.js';
 import type { Account, Connection, Prisma, SyncTrigger } from '../generated/prisma/client.js';
 import { prisma } from '../shared/db/prisma.js';
@@ -370,17 +372,6 @@ async function importBills(pluggy: PluggyClient, accounts: PluggyAccount[]): Pro
 
 const running = new Set<string>();
 
-/**
- * Work that touches every transaction (matching, rules, recurring series, insights) runs one at a
- * time: two syncs of different banks finishing together would otherwise race on the same rows.
- */
-let postProcessQueue: Promise<unknown> = Promise.resolve();
-function serialized<T>(fn: () => Promise<T>): Promise<T> {
-  const run = postProcessQueue.then(fn, fn);
-  postProcessQueue = run.catch(() => undefined);
-  return run;
-}
-
 export interface SyncResult {
   connectionId: string;
   outcome: 'SUCCESS' | 'NO_CHANGES' | 'PARTIAL' | 'FAILED' | 'SKIPPED';
@@ -447,6 +438,8 @@ export async function syncConnection(connectionId: string, trigger: SyncTrigger,
     };
     const counters = await serialized(async () => ({
       ...imported,
+      // First: what the owner already said about these transactions (category, Família, notes).
+      ...(await prisma.$transaction((db) => runPendingMatching(db), { timeout: SYNC_TX_TIMEOUT_MS })),
       // Across all accounts: a transfer may leave one bank and arrive in another.
       ...(await prisma.$transaction((db) => runMatching(db), { timeout: SYNC_TX_TIMEOUT_MS })),
       // Bank mapping + the owner's rules, over everything (rules may cover any account).

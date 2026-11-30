@@ -65,11 +65,18 @@ export function useCheckOnLogin() {
   }, [currentUser, queryClient]);
 }
 
+export interface PendingMatch {
+  legId: string;
+  transactionId: string;
+  matchedBy: string | null;
+  description: string | null;
+}
+
 export function useInbox(enabled = true) {
   const { currentUser } = useAuth();
   return useQuery({
     queryKey: ['inbox'],
-    queryFn: async () => (await apiClient.get<{ count: number; transactions: Transaction[] }>('/inbox')).data!,
+    queryFn: async () => (await apiClient.get<{ count: number; transactions: Transaction[]; pendingMatches: PendingMatch[] }>('/inbox')).data!,
     enabled: !!currentUser && enabled,
   });
 }

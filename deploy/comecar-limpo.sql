@@ -4,7 +4,7 @@
 -- Kept: the vehicle, its financing, their valuations and the rule that files its payments; active bank connections (only the item id
 -- matters, the rest is read again); system categories; access password, owner names/document
 -- hashes (they tell own transfers apart) and preferences.
--- Nothing else is kept: no transactions, Família tags, other rules, accounts, bills, recurring series,
+-- Nothing else is kept: no transactions, pending entries, Família tags, other rules, accounts, bills, recurring series,
 -- budgets, goals, investments, notifications, dismissed insights or history.
 DO $$
 BEGIN
@@ -26,7 +26,7 @@ END $$;
 TRUNCATE transactions, transfer_links, card_bills, bill_payments, installment_plans,
   recurring_rules, recurring_series, budgets, savings_goals, sync_runs, balance_snapshots,
   investments, investment_snapshots, accounts, notifications, audit_logs,
-  sessions;
+  pending_entries, pending_legs, pending_match_rejections, sessions;
 
 DELETE FROM manual_assets a
 WHERE a.kind <> 'VEHICLE'

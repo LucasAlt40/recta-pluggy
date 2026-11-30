@@ -33,6 +33,8 @@ import { recurringSeriesRoutes } from './modules/recurring-series/index.js';
 import { insightRoutes } from './modules/insights/index.js';
 import { investmentRoutes } from './modules/investments/index.js';
 import { inboxRoutes, syncStatusRoutes } from './modules/inbox/index.js';
+import { pendingRoutes } from './modules/pending/index.js';
+import { startPendingCleanup } from './sync/pending-cleanup.js';
 import { startSyncScheduler } from './sync/scheduler.js';
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
@@ -188,6 +190,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await api.register(investmentRoutes, { prefix: '/investments' });
       await api.register(inboxRoutes, { prefix: '/inbox' });
       await api.register(syncStatusRoutes, { prefix: '/sync' });
+      await api.register(pendingRoutes, { prefix: '/pending' });
     },
     { prefix: '/api' },
   );
@@ -241,6 +244,7 @@ export async function startServer(): Promise<void> {
   app.log.info(`Recta API on http://${env.HOST}:${env.PORT} (${env.NODE_ENV})`);
 
   startSyncScheduler(app.log);
+  startPendingCleanup(app.log);
 
   await purgeOldAuthRecords().catch((error) => app.log.warn({ error }, 'auth cleanup failed'));
   const cleanup = setInterval(() => {

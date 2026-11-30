@@ -1,3 +1,4 @@
+import { PendingProvider } from './pending/PendingProvider';
 import { Outlet, Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { useI18n } from "../context/I18nContext";
@@ -98,6 +99,7 @@ const Layout = () => {
   return (
     // fixed inset-0, not h-screen: on the installed iOS app 100vh also counts the status bar, which
     // pushed the end of the sidebar and of the page below the screen.
+    <PendingProvider>
     <div className="fixed inset-0 bg-surface flex overflow-hidden">
       {/* Sidebar */}
       <aside
@@ -294,6 +296,7 @@ const Layout = () => {
       </div>
 
     </div>
+    </PendingProvider>
   );
 };
 

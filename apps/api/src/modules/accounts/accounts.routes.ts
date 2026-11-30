@@ -7,6 +7,7 @@ import { balanceOf, balancesFor } from '../../ledger/balances.js';
 import { HOUSEHOLD_ID, toApiAccount, toApiTransactions } from '../../ledger/api-shape.js';
 import { audit, changes } from '../../ledger/audit.js';
 import { today } from '../../ledger/dates.js';
+import { pendingEffects } from '../../ledger/pending.js';
 import { dec } from '../../ledger/money.js';
 import { adjustBalanceTo, createTransfer, runInTransaction } from '../../ledger/transactions.js';
 
@@ -54,14 +55,14 @@ async function shapeAll(includeInactive: boolean) {
     where: includeInactive ? {} : { isActive: true },
     orderBy: [{ type: 'asc' }, { name: 'asc' }],
   });
-  const balances = await balancesFor(prisma, accounts);
-  return accounts.map((a) => toApiAccount(a, balances.get(a.id)!));
+  const [balances, effects] = await Promise.all([balancesFor(prisma, accounts), pendingEffects(prisma)]);
+  return accounts.map((a) => toApiAccount(a, balances.get(a.id)!, effects));
 }
 
 async function shapeOne(accountId: string) {
   const account = await prisma.account.findUnique({ where: { id: accountId } });
   if (!account) throw new NotFoundError('Account');
-  return toApiAccount(account, await balanceOf(prisma, account));
+  return toApiAccount(account, await balanceOf(prisma, account), await pendingEffects(prisma));
 }
 
 /** Balance as the owner types it: bank balance, or card debt (positive). */

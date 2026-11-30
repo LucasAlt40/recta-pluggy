@@ -3,26 +3,70 @@
  * moved in the accounts and can set the category and the Família tag right away. Also the header
  * pieces: next bank update (with a countdown when it is close) and the inbox button.
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale/pt-BR';
-import { Check, CheckCheck, Inbox, RefreshCw, Users } from 'lucide-react';
+import { Check, CheckCheck, Hourglass, Inbox, RefreshCw, Users } from 'lucide-react';
 import { Button, Modal, MoneyText, cn } from '../ui';
 import CategoryCombobox from '../CategoryCombobox';
 import { useAccounts } from '../../hooks/api/useAccounts';
 import { useDefaultHousehold } from '../../hooks/useDefaultHousehold';
 import { useUpdateTransaction } from '../../hooks/api/useTransactions';
-import { useAckInbox, useCheckOnLogin, useInbox, useSyncStatus } from '../../hooks/api/useInbox';
+import { useAckInbox, useCheckOnLogin, useInbox, useSyncStatus, type PendingMatch } from '../../hooks/api/useInbox';
+import { usePending, usePendingAction, type PendingEntry, type PendingSuggestion } from '../../hooks/api/usePending';
+import { PendingNotice } from '../pending/PendingNotice';
 import { TransactionType } from '../../lib/enums';
 import { formatRemaining } from '../session/SessionTimer';
 import type { Transaction } from '../../types';
 import { plural } from '../../utils/format';
+import { pendingTitle } from '../../utils/pending';
+import { useToastContext } from '../../context/ToastContext';
 
 const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 
 const SNOOZE_KEY = 'recta-inbox-snoozed';
 
-function Row({ t, accountName, onDone }: { t: Transaction; accountName: string; onDone: (id: string) => void }) {
+/** The transaction closed a pending entry (undo), or looks like one (one tap). */
+function PendingHint({ match, suggestion, entry }: { match?: PendingMatch; suggestion?: PendingSuggestion; entry?: PendingEntry }) {
+  const action = usePendingAction();
+  const { success, error } = useToastContext();
+  const act = async (a: Parameters<typeof action.mutateAsync>[0], message: string) => {
+    try {
+      await action.mutateAsync(a);
+      success(message);
+    } catch (e) {
+      error(e instanceof Error ? e.message : 'Não foi possível salvar');
+    }
+  };
+  if (!match && !(suggestion && entry)) return null;
+  return (
+    <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-brand-soft px-3 py-2 text-[13px] text-content">
+      <Hourglass className="h-4 w-4 shrink-0 text-brand" aria-hidden="true" />
+      {match ? (
+        <>
+          <span className="min-w-0 flex-1 break-words">Baixou seu pendente{match.description ? `: ${match.description}` : ''}</span>
+          <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => act({ type: 'unlink', legId: match.legId }, 'Baixa desfeita')}>
+            Desfazer
+          </Button>
+        </>
+      ) : (
+        <>
+          <span className="min-w-[180px] flex-1 break-words">
+            Parece ser este: {pendingTitle(entry!)} · <MoneyText value={entry!.amount} size="sm" className="!text-[13px]" />
+          </span>
+          <Button size="sm" disabled={action.isPending} onClick={() => act({ type: 'link', legId: suggestion!.legId, transactionId: suggestion!.transaction.id }, 'Baixa feita')}>
+            É este
+          </Button>
+          <Button size="sm" variant="ghost" disabled={action.isPending} onClick={() => act({ type: 'reject', legId: suggestion!.legId, transactionId: suggestion!.transaction.id }, 'Não será sugerido de novo')}>
+            Não é
+          </Button>
+        </>
+      )}
+    </div>
+  );
+}
+
+function Row({ t, accountName, onDone, hint }: { t: Transaction; accountName: string; onDone: (id: string) => void; hint?: ReactNode }) {
   const update = useUpdateTransaction();
   const { householdId } = useDefaultHousehold();
   const isExpense = String(t.type) === 'EXPENSE';
@@ -46,6 +90,7 @@ function Row({ t, accountName, onDone }: { t: Transaction; accountName: string; 
         </div>
         <MoneyText value={isExpense ? -Math.abs(t.amount) : Math.abs(t.amount)} sign="always" tone="semantic" className="shrink-0" />
       </div>
+      {hint}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         <div className="min-w-full flex-1 sm:min-w-[180px]">
           <CategoryCombobox
@@ -85,6 +130,7 @@ function Row({ t, accountName, onDone }: { t: Transaction; accountName: string; 
 
 export function NewTransactionsSheet({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { data, isLoading } = useInbox(open);
+  const { data: pending } = usePending('open', open);
   const ack = useAckInbox();
   const { householdId } = useDefaultHousehold();
   const { data: accountsData } = useAccounts({ householdId: householdId ?? '' });
@@ -93,6 +139,17 @@ export function NewTransactionsSheet({ open, onClose }: { open: boolean; onClose
   const accountName = (id?: string) => accountsData?.accounts.find((a) => a.id === id)?.name ?? '';
   const totalOut = rows.filter((t) => String(t.type) === 'EXPENSE').reduce((s, t) => s + Math.abs(t.amount), 0);
   const totalIn = rows.filter((t) => String(t.type) !== 'EXPENSE').reduce((s, t) => s + Math.abs(t.amount), 0);
+
+  const hintFor = (id: string) => {
+    const suggestion = pending?.suggestions.find((s) => s.transaction.id === id);
+    return (
+      <PendingHint
+        match={data?.pendingMatches.find((m) => m.transactionId === id)}
+        suggestion={suggestion}
+        entry={pending?.entries.find((e) => e.id === suggestion?.entryId)}
+      />
+    );
+  };
 
   const done = (id: string) => {
     setHidden((h) => new Set(h).add(id));
@@ -146,7 +203,14 @@ export function NewTransactionsSheet({ open, onClose }: { open: boolean; onClose
       </p>
       <ul className="mt-1 divide-y divide-line-subtle">
         {rows.map((t) => (
-          <Row key={t.id} t={t} accountName={accountName(t.accountId)} onDone={done} />
+          <Row
+            // Linking or undoing can change the category and Família: start again from the new values.
+            key={`${t.id}-${data?.pendingMatches.find((m) => m.transactionId === t.id)?.legId ?? ''}`}
+            t={t}
+            accountName={accountName(t.accountId)}
+            onDone={done}
+            hint={hintFor(t.id!)}
+          />
         ))}
       </ul>
     </Modal>
@@ -238,6 +302,7 @@ export function SyncHeader() {
         )}
       </button>
       <NewTransactionsSheet open={open} onClose={close} />
+      <PendingNotice blocked={open} />
     </>
   );
 }

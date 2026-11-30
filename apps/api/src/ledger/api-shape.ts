@@ -11,6 +11,7 @@ import { categoryNameMap } from './categories.js';
 import { num } from './money.js';
 import { TRANSFER_NATURES } from './transactions.js';
 import type { AccountBalance } from './balances.js';
+import { withPending, type PendingEffects } from './pending.js';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -109,7 +110,8 @@ export async function toApiTransactions(db: Db, transactions: Transaction[]) {
   return transactions.map((t) => toApiTransaction(t, ctx));
 }
 
-export function toApiAccount(a: Account, b: AccountBalance) {
+export function toApiAccount(a: Account, b: AccountBalance, effects?: PendingEffects) {
+  const pending = effects ? withPending(a, b, effects) : null;
   const balance = a.type === 'CREDIT' ? num(b.debt) : num(b.balance);
   return {
     id: a.id,
@@ -137,6 +139,13 @@ export function toApiAccount(a: Account, b: AccountBalance) {
     dueDate: a.balanceDueDate,
     minimumPayment: a.minimumPayment ? num(a.minimumPayment) : null,
     availableLimit: b.availableLimit ? num(b.availableLimit) : null,
+    // "With pending" numbers (M13). The bank's, above, never include them. Cards: expected debt.
+    ...(pending && {
+      pendingAmount: num(pending.pendingAmount),
+      pendingCount: pending.pendingCount,
+      expectedBalance: num(pending.expectedBalance),
+      expectedAvailableLimit: pending.expectedAvailableLimit ? num(pending.expectedAvailableLimit) : null,
+    }),
     dueDay: a.dueDay,
     closingDay: a.closingDay,
     bestDayOffset: a.bestDayOffset,

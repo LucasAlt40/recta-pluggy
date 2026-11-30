@@ -125,6 +125,10 @@ export interface Account {
   source?: string;
   /** Card that shares this card's credit line (its debt/limit are counted there). */
   sharedLimitAccountId?: string | null;
+  /** With the pending entries (cards: expected debt). The other numbers never include them. */
+  pendingCount?: number;
+  expectedBalance?: number;
+  expectedAvailableLimit?: number | null;
   // Campos para contas compartilhadas
   isPersonal?: boolean; // true se for conta pessoal compartilhada
   accountOwnerId?: string | null; // ID do dono da conta (null para contas da household, userId para contas compartilhadas)

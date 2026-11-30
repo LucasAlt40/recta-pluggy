@@ -37,6 +37,8 @@ export interface ProjectionEvent {
 export interface Projection {
   today: string;
   startBalance: number;
+  /** startBalance plus pending entries: where the projection starts. */
+  expectedStartBalance: number;
   events: ProjectionEvent[];
   days: Array<{ date: string; balance: number }>;
   thisMonth: { date: string; balance: number; inflow: number; outflow: number };
