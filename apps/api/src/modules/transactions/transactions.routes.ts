@@ -12,7 +12,7 @@ import { findCategoryByName } from '../../ledger/categories.js';
 import { monthRange, today } from '../../ledger/dates.js';
 import { dec, num } from '../../ledger/money.js';
 import { pendingEffects } from '../../ledger/pending.js';
-import { categoryTotals, heatmap, monthlyRecap, pnlRows, rangeSummary } from '../../ledger/reports.js';
+import { categoryTotals, heatmap, monthlyRecap, pnlRows, rangeSummary, WHO_VALUES } from '../../ledger/reports.js';
 import {
   counterpartOf,
   createEntry,
@@ -167,7 +167,8 @@ export async function transactionRoutes(app: FastifyInstance) {
 
   app.get('/heatmap', async (request) => {
     const { month } = z.object({ month: monthParam.optional() }).parse(request.query);
-    return { success: true, data: await heatmap(prisma, month ?? today().toISOString().slice(0, 7)) };
+    const { who } = z.object({ who: z.enum(WHO_VALUES).default('all') }).parse(request.query);
+    return { success: true, data: await heatmap(prisma, month ?? today().toISOString().slice(0, 7), who) };
   });
 
   app.get('/:transactionId', async (request) => {

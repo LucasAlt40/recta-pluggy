@@ -16,6 +16,11 @@ type Db = Prisma.TransactionClient | typeof prisma;
 export const PNL_NATURES: TransactionNature[] = ['INCOME', 'EXPENSE', 'REFUND'];
 const EXPENSE_SIDE: TransactionNature[] = ['EXPENSE', 'REFUND'];
 
+/** Whose spending a view shows: the owner's, the family's (Família tag) or everything. */
+export type Who = 'mine' | 'family' | 'all';
+export const WHO_VALUES = ['mine', 'family', 'all'] as const;
+export const whoWhere = (who: Who): { isFamily?: boolean } => (who === 'all' ? {} : { isFamily: who === 'family' });
+
 export interface PnlRow {
   id: string;
   date: Date;
@@ -29,9 +34,9 @@ export interface PnlRow {
   installmentPlanId?: string | null;
 }
 
-export async function pnlRows(db: Db, start: Date, end: Date): Promise<PnlRow[]> {
+export async function pnlRows(db: Db, start: Date, end: Date, who: Who = 'all'): Promise<PnlRow[]> {
   return db.transaction.findMany({
-    where: { deletedAt: null, status: { not: 'SCHEDULED' }, nature: { in: PNL_NATURES }, date: { gte: start, lte: end } },
+    where: { deletedAt: null, status: { not: 'SCHEDULED' }, nature: { in: PNL_NATURES }, date: { gte: start, lte: end }, ...whoWhere(who) },
     select: {
       id: true,
       date: true,
@@ -62,9 +67,9 @@ export function totalsOf(rows: PnlRow[]): Totals {
   return { income, expenses };
 }
 
-export async function monthTotals(db: Db, month: string): Promise<Totals & { count: number }> {
+export async function monthTotals(db: Db, month: string, who: Who = 'all'): Promise<Totals & { count: number }> {
   const { start, end } = monthRange(month);
-  const rows = await pnlRows(db, start, end);
+  const rows = await pnlRows(db, start, end, who);
   return { ...totalsOf(rows), count: rows.length };
 }
 
@@ -103,9 +108,9 @@ export async function categoryTotals(db: Db, rows: PnlRow[]): Promise<CategoryTo
 }
 
 /** Daily expenses of a month (net of refunds). */
-export async function heatmap(db: Db, month: string) {
+export async function heatmap(db: Db, month: string, who: Who = 'all') {
   const { start, end } = monthRange(month);
-  const rows = (await pnlRows(db, start, end)).filter((r) => EXPENSE_SIDE.includes(r.nature));
+  const rows = (await pnlRows(db, start, end, who)).filter((r) => EXPENSE_SIDE.includes(r.nature));
   const [year, m] = month.split('-').map(Number);
   const days = daysInMonth(year, m);
   const byDay = new Map<number, Money>();
@@ -178,9 +183,9 @@ function monthLabel(month: string): string {
   return new Date(Date.UTC(year, m - 1, 15)).toLocaleString('pt-BR', { month: 'short', timeZone: 'UTC' }).replace('.', '');
 }
 
-export async function dashboardOverview(db: Db, month: string) {
+export async function dashboardOverview(db: Db, month: string, who: Who = 'all') {
   const { start, end } = monthRange(month);
-  const rows = await pnlRows(db, start, end);
+  const rows = await pnlRows(db, start, end, who);
   const cur = totalsOf(rows);
   // The current month is compared with the same days of the previous month (1st to today),
   // not with the whole previous month.
@@ -188,7 +193,7 @@ export async function dashboardOverview(db: Db, month: string) {
   const isCurrent = monthKey(today()) === month;
   const prevRange = monthRange(prevMonth);
   const prevEnd = isCurrent ? utcDate(parts(prevRange.start).year, parts(prevRange.start).month, Math.min(parts(today()).day, parts(prevRange.end).day)) : prevRange.end;
-  const prev = totalsOf(await pnlRows(db, prevRange.start, prevEnd));
+  const prev = totalsOf(await pnlRows(db, prevRange.start, prevEnd, who));
   const summary = { totalIncome: num(cur.income), totalExpense: num(cur.expenses), balance: num(cur.income.sub(cur.expenses)) };
   const prevSummary = { totalIncome: num(prev.income), totalExpense: num(prev.expenses) };
 
@@ -208,8 +213,9 @@ export async function dashboardOverview(db: Db, month: string) {
   } as const;
 
   // Forecast: last month plus active recurring rules (per month).
-  const rules = await db.recurringRule.findMany({ where: { isActive: true } });
-  const fullPrev = isCurrent ? await monthTotals(db, prevMonth) : prev;
+  // The owner's manual forecasts are theirs: the family view leaves them out.
+  const rules = who === 'family' ? [] : await db.recurringRule.findMany({ where: { isActive: true } });
+  const fullPrev = isCurrent ? await monthTotals(db, prevMonth, who) : prev;
   let predictedIncome = num(fullPrev.income);
   let predictedExpense = num(fullPrev.expenses);
   for (const rule of rules) {
@@ -230,7 +236,7 @@ export async function dashboardOverview(db: Db, month: string) {
   const months12 = Array.from({ length: 12 }, (_, i) => shiftMonthKey(month, i - 11));
   const series = [];
   for (const m of months12) {
-    const t = await monthTotals(db, m);
+    const t = await monthTotals(db, m, who);
     series.push({ month: m, income: num(t.income), expense: num(t.expenses) });
   }
   const monthlyComparison = series.slice(-6).map((s) => ({ month: monthLabel(s.month), income: s.income, expense: s.expense }));
@@ -297,7 +303,7 @@ export async function dashboardOverview(db: Db, month: string) {
     balanceEvolution,
     fixedVsVariable,
     budgetVsRealized,
-    heatmap: await heatmap(db, month),
+    heatmap: await heatmap(db, month, who),
   };
 }
 

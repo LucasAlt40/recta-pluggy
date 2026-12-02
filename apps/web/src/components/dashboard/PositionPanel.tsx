@@ -2,6 +2,7 @@
  * Where the owner stands (M8): net worth, the month by accrual and by cash, the projection,
  * installments ahead and how fresh each bank's data is. Bills to pay are in HomeOverview. All numbers come from the server.
  */
+import { useWho } from '../../context/WhoContext';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { format } from 'date-fns';
@@ -98,7 +99,9 @@ function NetWorthCard({ data }: { data: Position }) {
 /** Cash view of the month. The accrual one (purchases on their day) is the income/expense card next to it. */
 function CashCard({ data }: { data: Position }) {
   const { cash } = data.month;
-  const avg = data.historicalAverage;
+  // The average mixes the owner's and the family's spending: shown only with everything.
+  const { who } = useWho();
+  const avg = who === 'all' ? data.historicalAverage : null;
   const Row = ({ label, value, strong }: { label: string; value: number; strong?: boolean }) => (
     <li className={`flex justify-between gap-3 ${strong ? 'border-t border-line-subtle pt-1.5 font-semibold text-content' : 'text-content-secondary'}`}>
       <span>{label}</span>
@@ -131,16 +134,22 @@ function CashCard({ data }: { data: Position }) {
 
 function CommitmentsCard({ data }: { data: Position }) {
   const c = data.commitments;
-  const months = c.months.slice(0, 6);
+  const { who } = useWho();
+  // Each month split into the owner's and the family's installments.
+  const shown = c.months.map((m) => ({ ...m, total: who === 'all' ? m.total : who === 'family' ? m.family : m.total - m.family, family: who === 'all' ? m.family : 0 }));
+  const months = shown.slice(0, 6);
+  const total = who === 'all' ? c.total : shown.reduce((sum, m) => sum + m.total, 0);
   const max = Math.max(...months.map((m) => m.total), 1);
   return (
     <Card padding="lg">
       <div className="flex items-baseline justify-between gap-3">
-        <p className="text-[15px] font-semibold text-content">Parcelas a vencer</p>
-        <MoneyText value={c.total} size="sm" />
+        <p className="text-[15px] font-semibold text-content">
+          {who === 'mine' ? 'Suas parcelas a vencer' : who === 'family' ? 'Parcelas da família' : 'Parcelas a vencer'}
+        </p>
+        <MoneyText value={total} size="sm" />
       </div>
       <p className="text-[12px] text-content-tertiary">{plural(c.activePlans, 'compra parcelada', 'compras parceladas')} em andamento · por mês de vencimento</p>
-      {c.total === 0 ? (
+      {total === 0 ? (
         <p className="mt-3 text-sm text-content-secondary">Nenhuma parcela futura.</p>
       ) : (
         <ul className="mt-3 space-y-2">
@@ -183,15 +192,19 @@ function BalanceLine({ days }: { days: Projection['days'] }) {
 
 function ProjectionCard() {
   const { data: p } = useProjection();
+  const { who } = useWho();
   const [all, setAll] = useState(false);
   if (!p) return null;
+  if (who === 'family') return <FamilyProjectionCard p={p} />;
   const month = (ymd: string) => format(parseDateFromAPI(ymd), 'MMMM', { locale: ptBR });
   const events = all ? p.events : p.events.slice(0, 6);
   return (
     <Card padding="lg">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="text-[15px] font-semibold text-content">Quanto sobra nas contas</p>
-        <p className="text-[12px] text-content-tertiary">Previsão com faturas, financiamento e recorrências</p>
+        <p className="text-[12px] text-content-tertiary">
+          {who === 'mine' ? 'Só seus gastos: faturas sem a parte da família, financiamento e recorrências' : 'Previsão com faturas, financiamento e recorrências'}
+        </p>
       </div>
       <div className="mt-3 grid grid-cols-3 gap-2 sm:gap-3">
         <div>
@@ -232,6 +245,49 @@ function ProjectionCard() {
       <p className="mt-2 text-[12px] text-content-tertiary">
         Gastos do dia a dia que não se repetem não entram. <Link to="/app/series" className="text-brand hover:underline">Ver recorrências</Link>
       </p>
+    </Card>
+  );
+}
+
+/** The family's part ahead: what its purchases add to each bill, this month and the next. */
+function FamilyProjectionCard({ p }: { p: Projection }) {
+  const month = (ymd: string) => format(parseDateFromAPI(ymd), 'MMMM', { locale: ptBR });
+  const events = p.events.filter((e) => e.amount < 0);
+  return (
+    <Card padding="lg">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <p className="text-[15px] font-semibold text-content">Gastos previstos da família</p>
+        <p className="text-[12px] text-content-tertiary">Compras marcadas como Família nas faturas</p>
+      </div>
+      <div className="mt-3 grid grid-cols-3 gap-2 sm:gap-3">
+        <div>
+          <p className="text-[12px] text-content-secondary">Até o fim de {month(p.thisMonth.date)}</p>
+          <MoneyText value={p.thisMonth.outflow} size="lg" className="!text-[15px] sm:!text-lg" />
+        </div>
+        <div>
+          <p className="text-[12px] text-content-secondary">Em {month(p.nextMonth.date)}</p>
+          <MoneyText value={p.nextMonth.outflow} size="lg" className="!text-[15px] sm:!text-lg" />
+        </div>
+        <div>
+          <p className="text-[12px] text-content-secondary">Total</p>
+          <MoneyText value={p.thisMonth.outflow + p.nextMonth.outflow} size="lg" className="!text-[15px] sm:!text-lg" />
+        </div>
+      </div>
+      {events.length === 0 ? (
+        <p className="mt-3 text-sm text-content-secondary">Nenhum gasto da família previsto.</p>
+      ) : (
+        <ul className="mt-3 divide-y divide-line-subtle text-[13px]">
+          {events.map((e, i) => (
+            <li key={`${e.date}-${i}`} className="flex items-center justify-between gap-3 py-1.5">
+              <span className="min-w-0 truncate text-content-secondary">
+                <span className="tabular-nums text-content-tertiary">{format(parseDateFromAPI(e.date), 'dd/MM')}</span> · {e.label}
+                {e.note ? <span className="text-content-tertiary"> · {e.note}</span> : null}
+              </span>
+              <MoneyText value={e.amount} size="sm" sign="always" tone="semantic" className="shrink-0" />
+            </li>
+          ))}
+        </ul>
+      )}
     </Card>
   );
 }
@@ -339,6 +395,7 @@ export function MonthPosition({ month }: { month: string }) {
 /** Longer view, always as of today: projection, net worth, installments, financings, data freshness. */
 export function PositionPanel() {
   const { data, isLoading } = usePosition(format(new Date(), 'yyyy-MM'));
+  const { who } = useWho();
   if (isLoading) {
     return (
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
@@ -355,7 +412,7 @@ export function PositionPanel() {
         <NetWorthCard data={data} />
         <div className="space-y-4">
           <CommitmentsCard data={data} />
-          <FinancingCard data={data} />
+          {who !== 'family' && <FinancingCard data={data} />}
         </div>
       </div>
       <ConnectionsStrip data={data} />

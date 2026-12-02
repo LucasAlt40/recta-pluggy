@@ -37,8 +37,36 @@ import { useBudgetAlerts } from '../hooks/useBudgetAlerts';
 import { MonthlyRecapModal, useMonthlyRecapCheck } from '../components/MonthlyRecap';
 import { useDefaultHousehold } from '../hooks/useDefaultHousehold';
 import { useCommandMenu } from '../context/CommandMenuContext';
+import { WhoProvider, useWho, type Who } from '../context/WhoContext';
+import { SegmentedControl } from '../components/ui';
 
-const Dashboard = () => {
+/** Top of the home: whose spending every card below shows. */
+function WhoSwitch() {
+  const { who, setWho } = useWho();
+  const hint: Record<Who, string> = {
+    mine: 'Só os seus gastos: a parte da família nas faturas fica de fora.',
+    family: 'Só os gastos marcados como Família.',
+    all: 'Seus gastos e os da família juntos.',
+  };
+  return (
+    <div className="mb-4">
+      <SegmentedControl
+        label="De quem são os gastos"
+        fullWidth
+        value={who}
+        onChange={setWho}
+        options={[
+          { value: 'mine', label: 'Meus' },
+          { value: 'family', label: 'Família' },
+          { value: 'all', label: 'Tudo' },
+        ]}
+      />
+      <p className="mt-1.5 px-1 text-[12px] text-content-tertiary">{hint[who]}</p>
+    </div>
+  );
+}
+
+const DashboardContent = () => {
   const { loading } = useTransactions();
   const { t, locale } = useI18n();
   const navigate = useNavigate();
@@ -227,10 +255,13 @@ const Dashboard = () => {
 
 
   const isCurrentMonth = selectedMonth.getTime() === currentMonth.getTime();
+  const { who } = useWho();
 
   return (
     <div className="max-w-7xl mx-auto" role="main" aria-label={t.dashboard}>
       <h1 className="sr-only">{t.tabHome}</h1>
+
+      <WhoSwitch />
 
       {/* 1. Today: balance, accounts, cards, what is due and what comes in */}
       <section aria-label="Hoje">
@@ -240,7 +271,7 @@ const Dashboard = () => {
       {/* 2. The month: when the money was spent and how the month adds up */}
       <section className="mt-8" aria-label={t.financialSummary}>
         <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-xl text-content">Seu mês</h2>
+          <h2 className="text-xl text-content">{who === 'family' ? 'Mês da família' : who === 'all' ? 'O mês (você e família)' : 'Seu mês'}</h2>
           <div className="flex items-center gap-2">
             {!isCurrentMonth && (
               <button
@@ -324,5 +355,12 @@ const Dashboard = () => {
     </div>
   );
 };
+
+/** The home starts on the owner's own spending; the switch at the top changes every card. */
+const Dashboard = () => (
+  <WhoProvider>
+    <DashboardContent />
+  </WhoProvider>
+);
 
 export default Dashboard;

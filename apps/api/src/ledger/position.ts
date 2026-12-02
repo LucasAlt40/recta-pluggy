@@ -15,7 +15,7 @@ import { billForMonth, billMonth, billTotals, billWindowFor } from './bills.js';
 import { pendingEffects, type PendingEffects } from './pending.js';
 import { addDays, addMonths, monthKey, monthRange, shiftMonthKey, today, toYmd } from './dates.js';
 import { dec, num, ZERO, type Money } from './money.js';
-import { monthTotals } from './reports.js';
+import { monthTotals, type Who } from './reports.js';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -183,8 +183,8 @@ const CASH_EXCLUDED: TransactionNature[] = ['INTERNAL_TRANSFER', 'IGNORED', 'ADJ
  * - cash ("caixa"): money that entered/left the bank accounts, card bills paid included, transfers
  *   between own accounts excluded.
  */
-export async function monthViews(db: Db, month: string) {
-  const accrual = await monthTotals(db, month);
+export async function monthViews(db: Db, month: string, who: Who = 'all') {
+  const accrual = await monthTotals(db, month, who);
   const { start, end } = monthRange(month);
   const base = {
     deletedAt: null,
@@ -222,8 +222,16 @@ export async function upcomingBills(db: Db) {
  * The same bills plus the ones that only have pending entries (total 0). `expectedTotal` is what
  * the bill should ask for once the bank shows the pending entries.
  */
-export async function billsWithPending(db: Db, effects: PendingEffects) {
+export async function billsWithPending(db: Db, effects: PendingEffects, who: Who = 'all') {
   const now = today();
+  /**
+   * The part of an amount that belongs to `who`, given the Família purchases in it. The family's
+   * part is at most its purchases; the owner's part is the rest. Amounts without purchases
+   * (a debt the bank reports, pending-only bills) follow the card's Família setting.
+   */
+  const shareOf = (amount: Money, family: Money): Money =>
+    who === 'all' ? amount : who === 'family' ? Prisma.Decimal.min(amount, Prisma.Decimal.max(ZERO, family)) : Prisma.Decimal.max(ZERO, amount.sub(Prisma.Decimal.max(ZERO, family)));
+  const wholeCardShare = (amount: Money, familyCard: boolean): Money => (who === 'all' || (who === 'family') === familyCard ? amount : ZERO);
   const cards = await db.account.findMany({
     where: { type: 'CREDIT', isActive: true },
     include: { connection: { select: { institutionName: true } } },
@@ -257,8 +265,9 @@ export async function billsWithPending(db: Db, effects: PendingEffects) {
       (await db.cardBill.count({ where: { accountId: card.id, origin: 'PROVIDER' } })) === 0 &&
       (await db.transaction.count({ where: { accountId: card.id, deletedAt: null } })) === 0;
     if (noBillData) {
-      const debt = providerCardDebt({ ...card, providerBalance: card.providerBalance! });
-      const expectedTotal = expectedOf(debt, (effects.cardLimit.get(card.id) ?? ZERO).neg());
+      const fullDebt = providerCardDebt({ ...card, providerBalance: card.providerBalance! });
+      const debt = wholeCardShare(fullDebt, card.familyCard);
+      const expectedTotal = num(wholeCardShare(dec(expectedOf(fullDebt, (effects.cardLimit.get(card.id) ?? ZERO).neg())), card.familyCard));
       if (debt.gt(0) || expectedTotal > 0) {
         out.push({
           accountId: card.id,
@@ -293,8 +302,11 @@ export async function billsWithPending(db: Db, effects: PendingEffects) {
       const change = changes?.get(month)?.owed ?? ZERO;
       seen.add(month);
       const owes = t.status !== 'PAID' && total.gt(0);
-      const expectedTotal = change.isZero() ? num(total) : expectedOf(due, change);
-      if (owes || (!change.isZero() && expectedTotal > 0)) {
+      const fullExpected = change.isZero() ? num(total) : expectedOf(due, change);
+      const family = who === 'all' ? ZERO : await familyCharges(db, bill.id);
+      const shownTotal = shareOf(total, family);
+      const expectedTotal = num(shareOf(dec(fullExpected), family));
+      if ((owes || (!change.isZero() && fullExpected > 0)) && (who === 'all' || shownTotal.gt(0) || expectedTotal > 0)) {
         out.push({
           accountId: card.id,
           accountName: card.name,
@@ -303,20 +315,23 @@ export async function billsWithPending(db: Db, effects: PendingEffects) {
           month,
           closingDate: toYmd(bill.closingDate),
           dueDate: toYmd(bill.dueDate),
-          total: num(total),
+          total: num(shownTotal),
           expectedTotal,
           status: t.status,
           isClosed,
           minimumPayment: bill.minimumPayment ? num(bill.minimumPayment) : null,
         });
-        if (isClosed && owes) closedUnpaid = true;
       }
+      // Set even when this view hides the bill (e.g. all of it is the family's): the open bill
+      // still must not count the carried balance again.
+      if (isClosed && owes) closedUnpaid = true;
       if (!isClosed) break; // only the current open bill
     }
     // Bills that exist only because of pending entries (nothing from the bank in them yet).
     const openMonth = billWindowFor(card, now).month;
     for (const [month, change] of changes ?? []) {
       if (seen.has(month) || month > openMonth || change.owed.lte(0)) continue;
+      if (wholeCardShare(change.owed, card.familyCard).lte(0)) continue;
       const bill = await billForMonth(db, card, month);
       out.push({
         accountId: card.id,
@@ -357,11 +372,15 @@ export async function installmentCommitments(db: Db, months = 12) {
   });
   const byMonth = new Map<string, { total: Money; family: Money; count: number }>();
   const byCard = new Map<string, Map<string, Money>>(); // card → due month → installments
+  const byCardFamily = new Map<string, Map<string, Money>>(); // the same, Família installments only
   const add = (m: string, amount: Money, family: boolean, cardId?: string) => {
     if (cardId && m > thisMonth) {
-      if (!byCard.has(cardId)) byCard.set(cardId, new Map());
-      const cm = byCard.get(cardId)!;
-      cm.set(m, (cm.get(m) ?? ZERO).add(amount));
+      for (const [map, counts] of [[byCard, true], [byCardFamily, family]] as const) {
+        if (!counts) continue;
+        if (!map.has(cardId)) map.set(cardId, new Map());
+        const cm = map.get(cardId)!;
+        cm.set(m, (cm.get(m) ?? ZERO).add(amount));
+      }
     }
     if (m <= thisMonth) return; // this month's bill is already in "next bills"
     const cur = byMonth.get(m) ?? { total: ZERO, family: ZERO, count: 0 };
@@ -396,7 +415,7 @@ export async function installmentCommitments(db: Db, months = 12) {
   });
   const beyond = [...byMonth.entries()].filter(([m]) => m > horizon[horizon.length - 1]).reduce((acc, [, v]) => acc.add(v.total), ZERO);
   const total = [...byMonth.values()].reduce((acc, v) => acc.add(v.total), ZERO);
-  return { total: num(total), beyondHorizon: num(beyond), activePlans, months: series, byCard };
+  return { total: num(total), beyondHorizon: num(beyond), activePlans, months: series, byCard, byCardFamily };
 }
 
 /** How fresh each connection's data is. */
@@ -451,17 +470,26 @@ export async function financings(db: Db) {
   return out;
 }
 
-export async function position(db: Db, month: string) {
+/** What the Família purchases and refunds of a bill add to it (positive when they raise it). */
+export async function familyCharges(db: Db, billId: string): Promise<Money> {
+  const agg = await db.transaction.aggregate({
+    where: { cardBillId: billId, deletedAt: null, isFamily: true, nature: { in: ['EXPENSE', 'REFUND'] } },
+    _sum: { amount: true },
+  });
+  return dec(agg._sum.amount).neg();
+}
+
+export async function position(db: Db, month: string, who: Who = 'all') {
   const effects = await pendingEffects(db);
   const [worth, history, views, bills, expectedBills, commitments, connections, average] = [
     await netWorth(db),
     await netWorthHistory(db),
-    await monthViews(db, month),
+    await monthViews(db, month, who),
     await upcomingBills(db),
-    await billsWithPending(db, effects),
+    await billsWithPending(db, effects, who),
     await installmentCommitments(db),
     await connectionFreshness(db),
     await historicalAverage(db, month),
   ];
-  return { netWorth: worth, netWorthHistory: history, month: views, upcomingBills: bills, expectedBills, commitments: { ...commitments, byCard: undefined }, connections, historicalAverage: average, financings: await financings(db) };
+  return { netWorth: worth, netWorthHistory: history, month: views, upcomingBills: bills, expectedBills, commitments: { ...commitments, byCard: undefined, byCardFamily: undefined }, connections, historicalAverage: average, financings: await financings(db) };
 }

@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useWho, whoParam } from '../../context/WhoContext';
 import { apiClient } from '../../utils/api';
 import { useAuth } from '../../context/AuthContext';
 
@@ -58,9 +59,10 @@ export function useRecurringSeries() {
 
 export function useProjection() {
   const { currentUser } = useAuth();
+  const { who } = useWho();
   return useQuery({
-    queryKey: ['dashboard', 'projection'],
-    queryFn: async () => (await apiClient.get<Projection>('/dashboard/projection')).data!,
+    queryKey: ['dashboard', 'projection', who],
+    queryFn: async () => (await apiClient.get<Projection>('/dashboard/projection', whoParam(who))).data!,
     enabled: !!currentUser,
   });
 }

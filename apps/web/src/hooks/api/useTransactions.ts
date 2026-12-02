@@ -1,4 +1,5 @@
 import { useQuery, useQueries, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useWho, whoParam } from '../../context/WhoContext';
 import { useState, useEffect } from 'react';
 import { apiClient } from '../../utils/api';
 import { CategoryType, CategoryName } from '../../lib/enums';
@@ -871,9 +872,10 @@ export interface HeatmapParams {
 export function useSpendingHeatmap(params: HeatmapParams) {
   const { currentUser } = useAuth();
   const isAuthenticated = !!currentUser;
+  const { who } = useWho();
 
   return useQuery({
-    queryKey: ['transactions', 'heatmap', params],
+    queryKey: ['transactions', 'heatmap', params, who],
     enabled: isAuthenticated && !!params.householdId,
     staleTime: 30 * 60 * 1000, // 30 minutes - heatmap data doesn't change often
     gcTime: 60 * 60 * 1000, // 1 hour - keep cached data longer
@@ -881,7 +883,7 @@ export function useSpendingHeatmap(params: HeatmapParams) {
     refetchOnMount: false, // Reuse cached data when component remounts
     refetchOnReconnect: false, // Don't refetch on reconnect
     queryFn: async () => {
-      const queryParams: Record<string, string> = {};
+      const queryParams: Record<string, string> = { ...whoParam(who) };
       
       if (params.householdId) {
         queryParams.householdId = params.householdId;
@@ -999,8 +1001,9 @@ export function useDashboardOverview(params: DashboardOverviewParams) {
   const { currentUser } = useAuth();
   const isAuthenticated = !!currentUser;
 
+  const { who } = useWho();
   return useQuery({
-    queryKey: ['dashboard', 'overview', params],
+    queryKey: ['dashboard', 'overview', params, who],
     enabled: isAuthenticated && !!params.householdId && !!params.month,
     staleTime: 5 * 60 * 1000, // 5 minutes
     gcTime: 30 * 60 * 1000, // 30 minutes
@@ -1009,6 +1012,7 @@ export function useDashboardOverview(params: DashboardOverviewParams) {
     queryFn: async () => {
       const queryParams: Record<string, string> = {
         month: params.month,
+        ...whoParam(who),
       };
       
       if (params.householdId) {

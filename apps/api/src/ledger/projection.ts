@@ -20,6 +20,7 @@ import { financingStatus } from './financing.js';
 import { dec, num, type Money } from './money.js';
 import { occurrenceKey, pendingEffects, replacedOccurrences } from './pending.js';
 import { billsWithPending, historicalAverage, installmentCommitments, netWorth } from './position.js';
+import { whoWhere, type Who } from './reports.js';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -30,14 +31,14 @@ export type ProjectionKind = 'CARD_BILL' | 'FINANCING' | 'RECURRING' | 'FORECAST
  * per card. Leaves out recurring series (not ignored), installments, loans/financing and forecasts,
  * which the projection already has. Refunds lower it.
  */
-export async function variableSpending(db: Db, now: Date): Promise<{ bank: number; cards: Map<string, number> }> {
+export async function variableSpending(db: Db, now: Date, who: Who = 'all'): Promise<{ bank: number; cards: Map<string, number> }> {
   const start = utcDate(parts(now).year, parts(now).month, 1);
   const from = addMonths(start, -3);
   const to = addDays(start, -1);
   const ignored = new Set((await db.recurringSeries.findMany({ where: { status: 'IGNORED' }, select: { id: true } })).map((x) => x.id));
   const loans = await db.category.findFirst({ where: { key: 'LOANS' }, select: { id: true } });
   const rows = await db.transaction.findMany({
-    where: { deletedAt: null, status: { not: 'SCHEDULED' }, nature: { in: ['EXPENSE', 'REFUND'] }, date: { gte: from, lte: to }, installmentPlanId: null, recurringRuleId: null },
+    where: { deletedAt: null, status: { not: 'SCHEDULED' }, nature: { in: ['EXPENSE', 'REFUND'] }, date: { gte: from, lte: to }, installmentPlanId: null, recurringRuleId: null, ...whoWhere(who) },
     select: { amount: true, accountId: true, categoryId: true, recurringSeriesId: true, account: { select: { type: true } } },
   });
   let bank = dec(0);
@@ -185,26 +186,31 @@ export async function replaceableFor(
     .map((o) => ({ ref: o.ref, date: toYmd(o.due), label: o.event.label, amount: o.event.amount }));
 }
 
-export async function projection(db: Db, now = today()) {
+/**
+ * `who` narrows it to the owner's spending (bills without the Família purchases) or to the
+ * family's (only Família purchases, starting from zero: what the family's part costs).
+ */
+export async function projection(db: Db, now = today(), who: Who = 'all') {
   const monthEnd = endOfMonth(now);
   const horizonEnd = horizonOf(now);
   const inHorizon = (d: Date) => d.getTime() >= now.getTime() && d.getTime() <= horizonEnd.getTime();
   const events: ProjectionEvent[] = [];
 
   const worth = await netWorth(db);
-  const startBalance = worth.groups.CASH;
+  const isFamilyView = who === 'family';
+  const startBalance = isFamilyView ? 0 : worth.groups.CASH;
   const effects = await pendingEffects(db, now);
   const cashIds = new Set(worth.items.filter((i) => i.kind === 'ACCOUNT' && i.group === 'CASH').map((i) => i.id));
   const pendingCash = [...effects.byAccount].reduce((acc, [id, p]) => (cashIds.has(id) ? acc.add(p.amount) : acc), dec(0));
-  const expectedStartBalance = num(dec(startBalance).add(pendingCash));
+  const expectedStartBalance = isFamilyView ? 0 : num(dec(startBalance).add(pendingCash));
 
   // Day-to-day spending (what is not a series, an installment, a loan or a forecast), from the
   // last 3 full months: debit/Pix leaves the accounts every week; card spending grows the bills.
-  const variable = await variableSpending(db, now);
+  const variable = await variableSpending(db, now, who);
   const cardDaysLeft = (closing: string) => Math.max(0, Math.round((new Date(`${closing}T00:00:00Z`).getTime() - now.getTime()) / 86_400_000));
 
   // 1. Card bills.
-  const bills = await billsWithPending(db, effects);
+  const bills = await billsWithPending(db, effects, who);
   const coveredMonths = new Map<string, Set<string>>(); // card → due months already listed
   for (const b of bills) {
     if (b.noBillData) continue; // total debt, not a bill with a date: nothing to place in time
@@ -243,9 +249,13 @@ export async function projection(db: Db, now = today()) {
       if (coveredMonths.get(card.id)?.has(month)) continue;
       const date = sameDayIn(month, dueDay);
       if (!inHorizon(date)) continue;
-      const installments = commitments.byCard.get(card.id)?.get(month) ?? dec(0);
-      const subs = cardSeries.filter((s) => s.accountId === card.id && s.cadenceDays < 360).reduce((acc, s) => acc.add(s.expectedAmount), dec(0));
-      const pending = [...(effects.bills.get(card.id)?.values() ?? [])].filter((e) => monthKey(e.dueDate) === month).reduce((acc, e) => acc.add(e.owed), dec(0));
+      const allInstallments = commitments.byCard.get(card.id)?.get(month) ?? dec(0);
+      const familyInstallments = commitments.byCardFamily.get(card.id)?.get(month) ?? dec(0);
+      const installments = who === 'all' ? allInstallments : who === 'family' ? familyInstallments : allInstallments.sub(familyInstallments);
+      // Subscriptions and pending entries have no Família tag: they follow the card's setting.
+      const cardCounts = who === 'all' || (who === 'family') === card.familyCard;
+      const subs = !cardCounts ? dec(0) : cardSeries.filter((s) => s.accountId === card.id && s.cadenceDays < 360).reduce((acc, s) => acc.add(s.expectedAmount), dec(0));
+      const pending = !cardCounts ? dec(0) : [...(effects.bills.get(card.id)?.values() ?? [])].filter((e) => monthKey(e.dueDate) === month).reduce((acc, e) => acc.add(e.owed), dec(0));
       const total = installments.add(subs).add(variable.cards.get(card.id) ?? 0).add(pending);
       if (total.lte(0)) continue;
       events.push({
@@ -261,7 +271,8 @@ export async function projection(db: Db, now = today()) {
 
   // 3–5. Financings, recurring series and the owner's forecasts, except what is already pending.
   const replaced = await replacedOccurrences(db);
-  for (const o of await expectedOccurrences(db, now, horizonEnd)) {
+  // They are the owner's (financing, salary, bills paid from the accounts): not in the family view.
+  for (const o of isFamilyView ? [] : await expectedOccurrences(db, now, horizonEnd)) {
     if (!replaced.has(occurrenceKey(o.ref, o.due))) events.push(o.event);
   }
 
@@ -314,6 +325,7 @@ export async function projection(db: Db, now = today()) {
     },
   });
   const incomeGap =
+    !isFamilyView &&
     !salarySeries && average && average.income > 0 && expectedIncome < average.income * 0.5 ? { averageIncome: average.income, expectedIncome } : null;
   return {
     today: toYmd(now),

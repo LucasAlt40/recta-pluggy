@@ -218,3 +218,42 @@ describe('orçamento sugerido', () => {
     expect(again.some((x: { categoryName: string }) => x.categoryName === 'GROCERIES')).toBe(false); // já tem orçamento
   });
 });
+
+describe('meus, da família e tudo', () => {
+  const markGroceriesAsFamily = async () => {
+    const t = await prisma.transaction.findFirstOrThrow({ where: { accountId: cardId, category: { key: 'GROCERIES' } } });
+    expect((await call('PATCH', `/transactions/${t.id}`, { isFamily: true })).status).toBe(200);
+  };
+  type Bill = { dueDate: string; total: number };
+  const bills = async (who: string) =>
+    ((await call('GET', `/dashboard/position?month=2026-03&who=${who}`)).body.data.expectedBills as Bill[]).map((b) => [b.dueDate, b.total]);
+
+  it('faturas: a parte da família sai dos meus e vira a parte da família', async () => {
+    await markGroceriesAsFamily();
+    // Março: R$ 100 de mercado (família) − R$ 40 pagos = 60, todos da família. Abril: parcela minha.
+    expect(await bills('all')).toEqual([['2026-03-17', 60], ['2026-04-17', 100]]);
+    expect(await bills('mine')).toEqual([['2026-04-17', 100]]);
+    expect(await bills('family')).toEqual([['2026-03-17', 60]]);
+  });
+
+  it('mês: despesas e mapa de calor separados', async () => {
+    await markGroceriesAsFamily();
+    const month = async (who: string) => (await call('GET', `/dashboard/position?month=2026-03&who=${who}`)).body.data.month.accrual;
+    expect(await month('mine')).toEqual({ income: 5000, expenses: 100, result: 4900 });
+    expect(await month('family')).toEqual({ income: 0, expenses: 100, result: -100 });
+    const overview = (await call('GET', '/dashboard/overview?month=2026-03&who=mine')).body.data;
+    expect(overview.summary).toMatchObject({ totalIncome: 5000, totalExpense: 100 });
+    expect((await call('GET', '/transactions/heatmap?month=2026-03&who=family')).body.data.total).toBe(100);
+  });
+
+  it('projeção: meus partem do saldo sem a parte da família; família parte de zero', async () => {
+    await markGroceriesAsFamily();
+    const proj = async (who: string) => (await call('GET', `/dashboard/projection?who=${who}`)).body.data;
+    const family = await proj('family');
+    expect(family.expectedStartBalance).toBe(0);
+    expect(family.events.filter((e: { kind: string }) => e.kind === 'CARD_BILL').map((e: { amount: number }) => e.amount)).toContain(-60);
+    const mine = await proj('mine');
+    expect(mine.expectedStartBalance).toBe((await proj('all')).expectedStartBalance);
+    expect(mine.events.some((e: { kind: string; date: string }) => e.kind === 'CARD_BILL' && e.date === '2026-03-17')).toBe(false);
+  });
+});

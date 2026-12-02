@@ -3,6 +3,7 @@
  * (with their totals), what is due and what is expected to come in. Always about today: the month
  * picker further down does not change these numbers.
  */
+import { useWho } from '../../context/WhoContext';
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { format } from 'date-fns';
@@ -88,6 +89,7 @@ function BalanceHero({ total, expected, pendingCount }: { total: number; expecte
   const { t } = useI18n();
   const { isBlurred, toggleBlur } = useDemoBlur();
   const { data: projection } = useProjection();
+  const { who } = useWho();
   return (
     <BrandCard className="sm:p-7">
       <RectaMark className="pointer-events-none absolute bottom-6 right-6 h-24 w-auto text-white" topColor="#FFFFFF" opacity={0.1} />
@@ -111,10 +113,17 @@ function BalanceHero({ total, expected, pendingCount }: { total: number; expecte
           </Link>
         </p>
       )}
-      {projection && (
+      {projection && who !== 'family' && (
         <p className="relative mt-2 text-[13px] text-white/80">
-          Projeção para o fim de {monthLong(projection.thisMonth.date)}:{' '}
+          Projeção para o fim de {monthLong(projection.thisMonth.date)}
+          {who === 'mine' ? ' (só seus gastos)' : ''}:{' '}
           <MoneyText value={projection.thisMonth.balance} size="sm" className="text-white" />
+        </p>
+      )}
+      {projection && who === 'family' && (
+        <p className="relative mt-2 text-[13px] text-white/80">
+          Família até o fim de {monthLong(projection.thisMonth.date)}:{' '}
+          <MoneyText value={projection.thisMonth.outflow} size="sm" className="text-white" /> nas faturas
         </p>
       )}
     </BrandCard>
@@ -192,6 +201,7 @@ function CardsCard({ cards, bills, debt }: { cards: Account[]; bills: ExpectedBi
   const limitAvailable = mainCards.reduce((sum, c) => sum + getCreditCardUsage(c).available, 0);
   const pendingLimit = mainCards.reduce((sum, c) => sum + ((c.expectedAvailableLimit ?? 0) - (c.availableLimit ?? 0)), 0);
   const debtChange = mainCards.reduce((sum, c) => sum + ((c.expectedBalance ?? c.balance) - c.balance), 0);
+  const { who } = useWho();
 
   return (
     <Card padding="lg" className={cn(cards.length > 0 && FILL_CARD)}>
@@ -213,7 +223,9 @@ function CardsCard({ cards, bills, debt }: { cards: Account[]; bills: ExpectedBi
                     {list.length > 0 ? (
                       list.map((b) => <BillLine key={b.billId} bill={b} />)
                     ) : (
-                      <p className="text-[13px] text-content-tertiary">Nada a pagar agora</p>
+                      <p className="text-[13px] text-content-tertiary">
+                        {who === 'mine' ? 'Nada da sua parte agora' : who === 'family' ? 'Nada da família agora' : 'Nada a pagar agora'}
+                      </p>
                     )}
                   </div>
                 </li>
@@ -222,12 +234,14 @@ function CardsCard({ cards, bills, debt }: { cards: Account[]; bills: ExpectedBi
           </ul>
           <dl className="mt-2 space-y-1.5 rounded-xl bg-surface-sunken px-3.5 py-3 text-[14px]">
             <div className="flex items-baseline justify-between gap-3">
-              <dt className="font-medium text-content">Total das faturas</dt>
+              <dt className="font-medium text-content">{who === 'mine' ? 'Sua parte das faturas' : who === 'family' ? 'Parte da família' : 'Total das faturas'}</dt>
               <dd className="text-end">
                 <MoneyText value={total} size="lg" />
                 {Math.abs(expectedTotal - total) > 0.004 && <WithPending value={expectedTotal} />}
               </dd>
             </div>
+            {/* The card debt is not split by person: shown only with everything. */}
+            {who === 'all' && (
             <div className="flex items-baseline justify-between gap-3 text-content-secondary">
               <dt>Total com parcelas futuras</dt>
               <dd className="text-end">
@@ -235,6 +249,7 @@ function CardsCard({ cards, bills, debt }: { cards: Account[]; bills: ExpectedBi
                 {Math.abs(debtChange) > 0.004 && <WithPending value={debt + debtChange} />}
               </dd>
             </div>
+            )}
             <div className="flex items-baseline justify-between gap-3 text-content-secondary">
               <dt>Limite disponível</dt>
               <dd className="text-end">
@@ -382,6 +397,9 @@ export function HomeOverview() {
   const pendingCount = (pending?.entries ?? []).filter((e) => e.legs.some((l) => bankAccounts.some((a) => a.id === l.accountId) && (l.status === 'OPEN' || l.processing))).length;
   const { register } = usePendingUi();
   const isWide = useIsWide();
+  // Debts and income are the owner's: the family view shows only what the family spends.
+  const { who } = useWho();
+  const ownerOnly = who !== 'family';
 
   if (loading) {
     return (
@@ -416,19 +434,19 @@ export function HomeOverview() {
         <div className="flex gap-4 has-[[aria-expanded=true]]:items-start">
           <div className="flex min-w-0 flex-1 flex-col gap-4">
             {accountsCard}
-            <DebtsCard />
+            {ownerOnly && <DebtsCard />}
           </div>
           <div className="flex min-w-0 flex-1 flex-col gap-4">
             {cardsCard}
-            <IncomeCard />
+            {ownerOnly && <IncomeCard />}
           </div>
         </div>
       ) : (
         <div className="space-y-4">
           {accountsCard}
           {cardsCard}
-          <DebtsCard />
-          <IncomeCard />
+          {ownerOnly && <DebtsCard />}
+          {ownerOnly && <IncomeCard />}
         </div>
       )}
     </div>
