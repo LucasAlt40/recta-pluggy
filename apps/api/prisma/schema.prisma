@@ -125,6 +125,9 @@ model Account {
   // share one credit line (e.g. Banco do Brasil Ourocard). The others point to the first one and
   // do not add debt or limit again.
   sharedLimitAccountId String?   @map("shared_limit_account_id") @db.Uuid
+  // Card used by the family (e.g. a store card only a relative uses): its purchases count as
+  // Família unless the owner marks one as theirs or a rule says otherwise.
+  familyCard           Boolean   @default(false) @map("family_card")
   // Set after the first full transaction import (backfill); later syncs use a rolling window.
   transactionsBackfilledAt DateTime? @map("transactions_backfilled_at")
   createdAt         DateTime   @default(now()) @map("created_at")

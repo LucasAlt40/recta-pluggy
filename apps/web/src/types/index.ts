@@ -125,6 +125,8 @@ export interface Account {
   source?: string;
   /** Card that shares this card's credit line (its debt/limit are counted there). */
   sharedLimitAccountId?: string | null;
+  /** Card used by the family: its purchases count as Família unless the owner marks one as theirs. */
+  familyCard?: boolean;
   /** With the pending entries (cards: expected debt). The other numbers never include them. */
   pendingCount?: number;
   expectedBalance?: number;

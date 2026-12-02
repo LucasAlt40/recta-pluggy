@@ -167,3 +167,50 @@ describe('aprendizado', () => {
     expect(await prisma.categorizationRule.count()).toBe(0);
   });
 });
+
+describe('cartão da família', () => {
+  const cardId = async () => (await prisma.account.findFirstOrThrow({ where: { type: 'CREDIT' } })).id;
+
+  it('marcar o cartão põe as compras em Família; a compra marcada como minha continua minha', async () => {
+    const mine = await row('sabor-1');
+    await call('PATCH', `/transactions/${mine.id}`, { isFamily: false });
+    const res = await call('PUT', `/accounts/${await cardId()}/family-card`, { familyCard: true });
+    expect(res.status).toBe(200);
+    expect(res.body.data.account.familyCard).toBe(true);
+    expect(await row('sabor-1')).toMatchObject({ isFamily: false });
+    expect(await row('sabor-2')).toMatchObject({ isFamily: true });
+    expect(await row('market')).toMatchObject({ isFamily: true });
+    // Bank account rows are not touched.
+    expect(await row('mesada')).toMatchObject({ isFamily: false });
+  });
+
+  it('compras novas da sincronização já chegam como Família, e o dono pode tirar uma', async () => {
+    await call('PUT', `/accounts/${await cardId()}/family-card`, { familyCard: true });
+    pluggy.transactions.set('card', [
+      ...(pluggy.transactions.get('card') ?? []),
+      pluggyTx('card', { id: 'nova', amount: 80, type: 'DEBIT', description: 'LOJA FICTICIA', category: 'Shopping', date: at('2026-11-20') }),
+    ]);
+    await sync();
+    const nova = await row('nova');
+    expect(nova.isFamily).toBe(true);
+    await call('PATCH', `/transactions/${nova.id}`, { isFamily: false });
+    await sync();
+    expect(await row('nova')).toMatchObject({ isFamily: false });
+  });
+
+  it('desmarcar o cartão devolve as compras, mas mantém regras e marcações do dono', async () => {
+    const card = await cardId();
+    await call('POST', '/rules', { pattern: 'supermercado', setIsFamily: true, categoryName: 'GROCERIES' });
+    await call('PUT', `/accounts/${card}/family-card`, { familyCard: true });
+    await call('PATCH', `/transactions/${(await row('sabor-3')).id}`, { isFamily: true });
+    await call('PUT', `/accounts/${card}/family-card`, { familyCard: false });
+    expect(await row('sabor-1')).toMatchObject({ isFamily: false });
+    expect(await row('sabor-3')).toMatchObject({ isFamily: true }); // owner's tag
+    expect(await row('market')).toMatchObject({ isFamily: true }); // rule
+  });
+
+  it('só cartões podem ser da família', async () => {
+    const bank = await prisma.account.findFirstOrThrow({ where: { type: 'CHECKING' } });
+    expect((await call('PUT', `/accounts/${bank.id}/family-card`, { familyCard: true })).status).toBe(400);
+  });
+});

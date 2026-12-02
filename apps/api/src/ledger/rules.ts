@@ -60,6 +60,39 @@ export function ruleMatches(rule: MatchFields, tx: RuleInput): boolean {
   return pattern.length > 0 && ` ${normalizeText(tx.description)} `.includes(` ${pattern}`);
 }
 
+/** Purchases and refunds of a family card count as Família (bill payments never do). */
+export function isFamilyCardRow(familyCard: boolean, nature: TransactionNature): boolean {
+  return familyCard && (nature === 'EXPENSE' || nature === 'REFUND');
+}
+
+/**
+ * Applies a card's Família setting to the rows it already has: bank rows go through applyRules
+ * (rules still win), typed rows are set directly. Rows the owner tagged by hand keep their tag.
+ * Returns how many rows changed.
+ */
+export async function applyFamilyCard(db: Db, accountId: string): Promise<number> {
+  const account = await db.account.findUniqueOrThrow({ where: { id: accountId }, select: { familyCard: true } });
+  const rows = await db.transaction.findMany({
+    where: { accountId, deletedAt: null },
+    select: { id: true, source: true, nature: true, isFamily: true, userLockedFields: true },
+  });
+  // Purchases and refunds follow the card; then rules get the last word on bank rows.
+  let changed = 0;
+  for (const r of rows) {
+    if (r.nature !== 'EXPENSE' && r.nature !== 'REFUND') continue;
+    if (lockedOf(r.userLockedFields).has('isFamily') || r.isFamily === account.familyCard) continue;
+    // A sync or an owner edit may have touched it since the list was read: check again under the lock.
+    await lockTransactionRow(db, r.id);
+    const fresh = await db.transaction.findUnique({ where: { id: r.id }, select: { userLockedFields: true, deletedAt: true } });
+    if (!fresh || fresh.deletedAt || lockedOf(fresh.userLockedFields).has('isFamily')) continue;
+    await db.transaction.update({ where: { id: r.id }, data: { isFamily: account.familyCard } });
+    changed += 1;
+  }
+  const bankIds = rows.filter((r) => r.source === 'PLUGGY').map((r) => r.id);
+  if (bankIds.length) await applyRules(db, { transactionIds: bankIds });
+  return changed;
+}
+
 const lockedOf = (value: unknown) => new Set<string>(Array.isArray(value) ? (value as string[]) : []);
 
 /** What applyRules needs of each transaction. */
@@ -75,7 +108,7 @@ const ruleFields = {
   refundOfId: true,
   providerData: true,
   userLockedFields: true,
-  account: { select: { type: true } },
+  account: { select: { type: true, familyCard: true } },
 } satisfies Prisma.TransactionSelect;
 type RuleRow = Prisma.TransactionGetPayload<{ select: typeof ruleFields }>;
 
@@ -151,7 +184,10 @@ export async function applyRules(db: Db, opts: { transactionIds?: string[] } = {
       source = 'USER';
       ruleId = null;
     }
-    if (locked.has('isFamily') || !familySet) isFamily = t.isFamily;
+    // Without a rule, purchases and refunds of a family card are Família. Other rows keep their
+    // tag: turning the card setting off is handled by applyFamilyCard.
+    if (!familySet) isFamily = t.account.type === 'CREDIT' && isFamilyCardRow(t.account.familyCard, nature) ? true : t.isFamily;
+    if (locked.has('isFamily')) isFamily = t.isFamily;
 
     const same = nature === t.nature && categoryId === t.categoryId && source === t.categorySource && ruleId === t.ruleId && isFamily === t.isFamily;
     return same ? null : { nature, categoryId, categorySource: source, ruleId, isFamily };

@@ -234,6 +234,7 @@ const convertAccountFromBackend = (a: BackendAccount): Account => {
     closingDay: a.closingDay,
     source: (a as { source?: string }).source,
     sharedLimitAccountId: (a as { sharedLimitAccountId?: string | null }).sharedLimitAccountId ?? null,
+    familyCard: (a as { familyCard?: boolean }).familyCard ?? false,
     pendingCount: a.pendingCount,
     expectedBalance: a.expectedBalance,
     expectedAvailableLimit: a.expectedAvailableLimit,

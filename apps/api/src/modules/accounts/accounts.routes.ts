@@ -8,6 +8,7 @@ import { HOUSEHOLD_ID, toApiAccount, toApiTransactions } from '../../ledger/api-
 import { audit, changes } from '../../ledger/audit.js';
 import { today } from '../../ledger/dates.js';
 import { pendingEffects } from '../../ledger/pending.js';
+import { applyFamilyCard } from '../../ledger/rules.js';
 import { dec } from '../../ledger/money.js';
 import { adjustBalanceTo, createTransfer, runInTransaction } from '../../ledger/transactions.js';
 
@@ -166,6 +167,25 @@ export async function accountRoutes(app: FastifyInstance) {
       }
     });
     return { success: true, data: await shapeOne(accountId) };
+  });
+
+  /**
+   * PUT /accounts/:id/family-card — marks a card as the family's (its purchases count as Família
+   * unless tagged otherwise). Also for Open Finance cards: it is the owner's tag, not bank data.
+   */
+  app.put('/:accountId/family-card', async (request) => {
+    const { accountId } = idParam.parse(request.params);
+    const { familyCard } = z.object({ familyCard: z.boolean() }).parse(request.body);
+    const changed = await runInTransaction(async (db) => {
+      const current = await db.account.findUnique({ where: { id: accountId } });
+      if (!current) throw new NotFoundError('Account');
+      if (current.type !== 'CREDIT') throw new BadRequestError('Só cartões de crédito podem ser da família.');
+      if (current.familyCard === familyCard) return 0;
+      await db.account.update({ where: { id: accountId }, data: { familyCard } });
+      await audit(db, { entity: 'account', entityId: accountId, action: 'update', diff: { familyCard: [current.familyCard, familyCard] } });
+      return applyFamilyCard(db, accountId);
+    });
+    return { success: true, data: { account: await shapeOne(accountId), changed } };
   });
 
   app.post('/:accountId/adjust-balance', async (request) => {

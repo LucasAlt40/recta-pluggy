@@ -1,5 +1,5 @@
 import { fromApiTransaction, isTransaction, type ApiTransaction } from '../utils/apiTransaction';
-import { MoneyText, PaymentCard, SegmentedControl, buttonClasses } from '../components/ui';
+import { MoneyText, PaymentCard, SegmentedControl, Switch, buttonClasses } from '../components/ui';
 import { useMemo, useState, useEffect, useRef, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { useTransactions } from "../context/TransactionsContext";
@@ -51,6 +51,7 @@ import {
   useCreditCardInvoiceTotals,
   useCurrentCardBills,
   useSetFamilyTag,
+  useSetFamilyCard,
   usePayCreditCardInvoice, 
   useUndoCreditCardPayment 
 } from "../hooks/api/useTransactions";
@@ -124,6 +125,7 @@ const CreditCards = () => {
   // Who made the purchase: everyone, only the owner, or the family (owner-set tag).
   const [invoiceWho, setInvoiceWho] = useState<'all' | 'mine' | 'family'>('all');
   const setFamilyTag = useSetFamilyTag();
+  const setFamilyCard = useSetFamilyCard();
   const [isPayModalOpen, setIsPayModalOpen] = useState(false);
   const [isUndoModalOpen, setIsUndoModalOpen] = useState(false);
   const [paymentSourceAccountId, setPaymentAccountSourceId] =
@@ -783,6 +785,35 @@ const CreditCards = () => {
                   )}
                 </div>
 
+                {/* Whole card for the family (e.g. a store card only a relative uses). */}
+                <div className="pt-6 border-t border-line-subtle">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-sm font-medium text-content-secondary">
+                      <Users className="h-4 w-4" aria-hidden="true" />
+                      Cartão da família
+                    </div>
+                    <Switch
+                      checked={selectedAccount.familyCard === true}
+                      disabled={setFamilyCard.isPending}
+                      label="Cartão da família"
+                      onChange={(familyCard) =>
+                        setFamilyCard.mutate(
+                          { accountId: selectedAccount.id!, familyCard },
+                          {
+                            onSuccess: () => success(familyCard ? 'Compras deste cartão agora contam como Família' : 'Compras deste cartão voltaram para Meus'),
+                            onError: (err) => showError(err instanceof Error ? err.message : 'Não foi possível salvar'),
+                          },
+                        )
+                      }
+                    />
+                  </div>
+                  <p className="mt-2 text-xs text-content-tertiary">
+                    {selectedAccount.familyCard
+                      ? 'Todas as compras contam como Família. Se uma foi sua, toque em "Família" nela para passar para Meus.'
+                      : 'Ligue se o cartão é usado só pela família: as compras passam a contar como Família.'}
+                  </p>
+                </div>
+
                 {/* Botão de Pagamento agora dentro do card */}
                 <div className="pt-6 border-t border-line-subtle">
                   {selectedAccount.sharedLimitAccountId ? (
@@ -1071,15 +1102,18 @@ const CreditCards = () => {
                                     type="button"
                                     onClick={() => setFamilyTag.mutate({ id: t_item.id!, isFamily: !t_item.isFamily })}
                                     aria-pressed={t_item.isFamily === true}
-                                    title={t_item.isFamily ? 'Gasto da família (clique para desmarcar)' : 'Marcar como gasto da família'}
+                                    title={t_item.isFamily ? 'Gasto da família (clique para marcar como seu)' : 'Marcar como gasto da família'}
                                     className={`inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold transition-colors ${
                                       t_item.isFamily
                                         ? 'bg-brand-soft text-brand-on-soft'
+                                        : selectedAccount.familyCard
+                                        ? 'bg-surface-sunken text-content-secondary'
                                         : '-ms-2 text-content-tertiary opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:bg-surface-sunken'
                                     }`}
                                   >
                                     <Users className="h-3 w-3" aria-hidden="true" />
-                                    Família
+                                    {/* On a family card, a purchase the owner took for themself shows as theirs. */}
+                                    {!t_item.isFamily && selectedAccount.familyCard ? 'Meu' : 'Família'}
                                   </button>
                                 )}
                               </div>

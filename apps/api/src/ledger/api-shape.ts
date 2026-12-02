@@ -135,6 +135,7 @@ export function toApiAccount(a: Account, b: AccountBalance, effects?: PendingEff
     creditLimit: a.creditLimit && !a.sharedLimitAccountId ? num(a.creditLimit) : null,
     totalLimit: a.creditLimit && !a.sharedLimitAccountId ? num(a.creditLimit) : null,
     sharedLimitAccountId: a.sharedLimitAccountId,
+    familyCard: a.familyCard,
     providerBalanceAt: a.providerBalanceAt,
     dueDate: a.balanceDueDate,
     minimumPayment: a.minimumPayment ? num(a.minimumPayment) : null,

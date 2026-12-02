@@ -6,6 +6,7 @@ import { billToPayOn, billTotals, billWindowForMonth, ensureBill, ensureBillForD
 import { requireCategoryByName } from './categories.js';
 import { addMonths, today } from './dates.js';
 import { lockTransactionRow } from './lock.js';
+import { isFamilyCardRow } from './rules.js';
 import { dec, splitInstallments, type Money } from './money.js';
 
 type Db = Prisma.TransactionClient;
@@ -88,6 +89,8 @@ export async function createEntry(db: Db, input: EntryInput): Promise<Transactio
       description: input.description ?? null,
       notes: input.notes ?? null,
       cardBillId: await cardBillIdFor(db, account, input.date),
+      // Purchases typed on a family card start as Família (the owner can still mark them as theirs).
+      isFamily: isFamilyCardRow(account.familyCard, nature),
       recurringRuleId: input.recurringRuleId ?? null,
       installmentPlanId: input.installmentPlanId ?? null,
       installmentNumber: input.installmentNumber ?? null,

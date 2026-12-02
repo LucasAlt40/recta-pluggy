@@ -1022,6 +1022,20 @@ export function useDashboardOverview(params: DashboardOverviewParams) {
 }
 
 /** Tags (or untags) a transaction as spent by the family. */
+/** Marks a whole card as the family's (or not). Purchases the owner tagged by hand keep their tag. */
+export function useSetFamilyCard() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ accountId, familyCard }: { accountId: string; familyCard: boolean }) =>
+      (await apiClient.put<{ changed: number }>(`/accounts/${accountId}/family-card`, { familyCard })).data!,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['accounts'] });
+      queryClient.invalidateQueries({ queryKey: ['transactions'] });
+      queryClient.invalidateQueries({ queryKey: ['dashboard'] });
+    },
+  });
+}
+
 export function useSetFamilyTag() {
   const queryClient = useQueryClient();
   return useMutation({
