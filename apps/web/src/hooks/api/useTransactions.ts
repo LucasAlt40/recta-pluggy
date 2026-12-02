@@ -605,6 +605,12 @@ export function useBatchDeleteTransactions() {
 }
 
 export interface CreditCardInvoiceResponse {
+  /** OPEN: still taking purchases · CLOSED: closed, not paid · PARTIAL: closed, partly paid · PAID · OVERDUE: past due, unpaid. */
+  status?: 'OPEN' | 'CLOSED' | 'PARTIAL' | 'PAID' | 'OVERDUE';
+  closingDate?: string;
+  dueDate?: string;
+  /** PROVIDER: the bank sends no bills, the total is its reported debt. */
+  source?: 'PROVIDER' | 'PROVIDER_BILL' | 'LEDGER';
   /** What the bill asked for before payments. */
   owed?: number | null;
   invoiceTransactions: Transaction[];

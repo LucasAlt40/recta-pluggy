@@ -160,10 +160,13 @@ function AssetModal({ initial, assets, onClose }: { initial: EditState; assets: 
         )}
         {financed && (
           <div className="space-y-4 rounded-xl bg-surface-sunken p-3">
-            <div className="grid gap-4 sm:grid-cols-3">
-              <Field label="Valor da parcela" required>
-                <Input inputMode="decimal" value={form.installmentAmount} onChange={(e) => set('installmentAmount', e.target.value)} placeholder="0,00" suffix="R$" />
-              </Field>
+            {/* The amount gets its own row: in three columns a value like "1.234,56" was cut off in the modal. */}
+            <div className="grid grid-cols-2 gap-4">
+              <div className="col-span-2">
+                <Field label="Valor da parcela" required>
+                  <Input inputMode="decimal" value={form.installmentAmount} onChange={(e) => set('installmentAmount', e.target.value)} placeholder="0,00" suffix="R$" />
+                </Field>
+              </div>
               <Field label="Total de parcelas" required>
                 <Input inputMode="numeric" value={form.totalInstallments} onChange={(e) => set('totalInstallments', e.target.value)} placeholder="48" />
               </Field>

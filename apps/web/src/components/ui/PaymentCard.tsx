@@ -47,10 +47,12 @@ export interface PaymentCardProps {
   onClick?: () => void;
   /** Marks the card as the selected one (carousels). */
   selected?: boolean;
+  /** Small label in the top corner, e.g. the bill status. */
+  badge?: ReactNode;
 }
 
 /** The signature account/credit card visual of the apps (iOS `PaymentCardView`). */
-export const PaymentCard = ({ title, subtitle, amount, type, color, showChip, compact, className, onClick, selected }: PaymentCardProps) => {
+export const PaymentCard = ({ title, subtitle, amount, type, color, showChip, compact, className, onClick, selected, badge }: PaymentCardProps) => {
   const style = cardStyleFor(type, color);
   const Icon = style.icon;
   const Tag = onClick ? 'button' : 'div';
@@ -84,7 +86,7 @@ export const PaymentCard = ({ title, subtitle, amount, type, color, showChip, co
         ) : (
           <span />
         )}
-        <Icon className={cn('text-white/90', compact ? 'h-4 w-4' : 'h-[22px] w-[22px]')} strokeWidth={2.25} aria-hidden="true" />
+        {badge ?? <Icon className={cn('text-white/90', compact ? 'h-4 w-4' : 'h-[22px] w-[22px]')} strokeWidth={2.25} aria-hidden="true" />}
       </div>
       <div className="relative mt-auto">
         <div className="font-rounded text-sm font-semibold truncate">{title}</div>

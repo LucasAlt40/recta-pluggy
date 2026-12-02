@@ -334,7 +334,7 @@ describe('baixa quando o banco envia', () => {
     expect((await open()).entries).toEqual([]);
   });
 
-  it('id trocado mantém a ligação; "processando" recriada liga na nova; apagada reabre', async () => {
+  it('id trocado ou "processando" recriada mantém a ligação; apagada reabre', async () => {
     const p = await create({ amount: 50, categoryName: 'GROCERIES' });
     send('a', out(50, { id: 't1', description: 'LOJA' }), out(5, { id: 'fica' }));
     await sync();
@@ -352,11 +352,12 @@ describe('baixa quando o banco envia', () => {
     await sync();
     const relinked = (await entry(q.id)).legs[0];
     expect(relinked).toMatchObject({ status: 'MATCHED', processing: false });
-    expect(relinked.transaction.id).not.toBe(old);
+    expect(relinked.transaction.id).toBe(old);
     expect((await call('GET', `/transactions/${relinked.transaction.id}`)).body.data.categoryName).toBe('GROCERIES');
 
     pluggy.transactions.set('a', pluggy.transactions.get('a')!.filter((t) => t.id !== 'p2'));
     await sync(); // ausente
+    pluggy.items.set(ITEM, item(ITEM, { lastUpdatedAt: new Date(Date.now() + 60_000).toISOString() }));
     await sync(); // apagada
     expect((await entry(q.id)).legs[0]).toMatchObject({ status: 'OPEN', transaction: null });
   });

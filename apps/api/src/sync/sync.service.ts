@@ -3,7 +3,7 @@
  *
  * Per connection, idempotent:
  *  1. GET /items/{id}: refresh status/health (cheap; done on every check).
- *  2. If Pluggy has new data since the last import (item.lastUpdatedAt), or the run is forced,
+ *  2. If Pluggy has data newer than the version last imported in full (item.lastUpdatedAt), or the run is forced,
  *     import accounts and balances (upsert by Pluggy account id) and record a daily snapshot.
  *  3. Close a SyncRun with counters, so every attempt is visible in the UI.
  *
@@ -323,7 +323,7 @@ async function ownerDocumentHashes(accounts: PluggyAccount[]): Promise<Set<strin
   return known;
 }
 
-async function importTransactions(pluggy: PluggyClient, accounts: PluggyAccount[]): Promise<TransactionCounters> {
+async function importTransactions(pluggy: PluggyClient, accounts: PluggyAccount[], dataAt: Date | null): Promise<TransactionCounters> {
   const total = emptyTransactionCounters();
   const owners = await ownersOf(accounts);
   for (const a of accounts) {
@@ -332,7 +332,7 @@ async function importTransactions(pluggy: PluggyClient, accounts: PluggyAccount[
     const windowFrom = addDays(today(), -(local.transactionsBackfilledAt ? ROLLING_DAYS : BACKFILL_DAYS));
     const txs = await pluggy.listTransactions(a.id, { dateFrom: windowFrom.toISOString().slice(0, 10) });
     // The first import of an account is history: it does not go to "Novas transações".
-    const counters = await importAccountTransactions(local, txs, windowFrom, owners, { history: !local.transactionsBackfilledAt });
+    const counters = await importAccountTransactions(local, txs, windowFrom, owners, { history: !local.transactionsBackfilledAt, dataAt });
     for (const k of Object.keys(total) as (keyof TransactionCounters)[]) total[k] += counters[k];
     if (!local.transactionsBackfilledAt) {
       await prisma.account.update({ where: { id: local.id }, data: { transactionsBackfilledAt: new Date() } });
@@ -341,9 +341,12 @@ async function importTransactions(pluggy: PluggyClient, accounts: PluggyAccount[
   return total;
 }
 
-/** Bills of every connected card (cards sharing another card's line have none of their own). */
-async function importBills(pluggy: PluggyClient, accounts: PluggyAccount[]): Promise<BillCounters & { billErrors: number }> {
-  const total = { ...emptyBillCounters(), billErrors: 0 };
+/**
+ * Bills of every connected card (cards sharing another card's line have none of their own).
+ * `billRetries` counts failures worth trying again (network, 429, 5xx).
+ */
+async function importBills(pluggy: PluggyClient, accounts: PluggyAccount[]): Promise<BillCounters & { billErrors: number; billRetries: number }> {
+  const total = { ...emptyBillCounters(), billErrors: 0, billRetries: 0 };
   for (const a of accounts) {
     if (a.type !== 'CREDIT') continue;
     const card = await prisma.account.findUnique({ where: { pluggyAccountId: a.id } });
@@ -357,8 +360,10 @@ async function importBills(pluggy: PluggyClient, accounts: PluggyAccount[]): Pro
     try {
       bills = await pluggy.listBills(a.id);
     } catch (error) {
-      // Some institutions do not offer bills; purchases still get inferred bills below.
+      // Some institutions do not offer bills; purchases still get inferred bills below. After any
+      // failure, the bills already stored keep their purchases.
       if (!(error instanceof PluggyError) || error.status !== 404) total.billErrors += 1;
+      if (!(error instanceof PluggyError) || error.retryable) total.billRetries += 1;
     }
     const counters = await syncCardBills(card, bills);
     for (const k of Object.keys(counters) as (keyof BillCounters)[]) total[k] += counters[k];
@@ -415,7 +420,9 @@ export async function syncConnection(connectionId: string, trigger: SyncTrigger,
     if (item.status === 'UPDATING') return await finish('NO_CHANGES', { ...base, errorMessage: 'Pluggy está atualizando; os dados entram na próxima verificação.' });
 
     const providerUpdated = updated.providerUpdatedAt?.getTime() ?? 0;
-    const hasNewData = !connection.lastIngestAt || providerUpdated > connection.lastIngestAt.getTime();
+    // Compares versions, not clocks: if Pluggy updates while the import runs, the new version is
+    // later than the one read here and comes in the next check.
+    const hasNewData = !connection.lastIngestAt || !connection.ingestedVersionAt || providerUpdated > connection.ingestedVersionAt.getTime();
     if (!opts.force && !hasNewData) return await finish('NO_CHANGES', base);
 
     const accounts = await pluggy.listAccounts(connection.pluggyItemId);
@@ -432,7 +439,7 @@ export async function syncConnection(connectionId: string, trigger: SyncTrigger,
     const accountCounters = await importAccounts(named, accounts, named.institutionName);
     const imported = {
       ...accountCounters,
-      ...(await importTransactions(pluggy, accounts)),
+      ...(await importTransactions(pluggy, accounts, updated.providerUpdatedAt)),
       ...(await importBills(pluggy, accounts)),
       ...(await importInvestments(pluggy, named)),
     };
@@ -453,9 +460,14 @@ export async function syncConnection(connectionId: string, trigger: SyncTrigger,
     const ok = updated.health === 'OK' || updated.health === 'PARTIAL';
     await prisma.connection.update({
       where: { id: connectionId },
-      data: { lastIngestAt: new Date(), ...(ok ? { lastSuccessAt: new Date() } : {}) },
+      data: {
+        lastIngestAt: new Date(),
+        // Bills that failed are tried again in the next check, even without new data.
+        ingestedVersionAt: imported.billRetries > 0 ? null : new Date(providerUpdated),
+        ...(ok ? { lastSuccessAt: new Date() } : {}),
+      },
     });
-    return await finish(updated.health === 'PARTIAL' ? 'PARTIAL' : 'SUCCESS', { ...base, counters: counters as unknown as Prisma.InputJsonValue });
+    return await finish(updated.health === 'PARTIAL' || imported.billRetries > 0 ? 'PARTIAL' : 'SUCCESS', { ...base, counters: counters as unknown as Prisma.InputJsonValue });
   } catch (error) {
     const e = error instanceof PluggyError ? error : null;
     const notFound = e?.status === 404;

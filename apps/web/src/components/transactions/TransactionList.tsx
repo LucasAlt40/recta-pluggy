@@ -1,5 +1,5 @@
 import { Transaction } from '../../types';
-import { formatDate, parseDateFromAPI } from '../../utils/format';
+import { formatDateHeader } from '../../utils/format';
 import { TransactionItem, statementTransferSign } from './TransactionItem';
 import { ProjectedTransactionItem } from './ProjectedTransactionItem';
 import type { RecurringProjection } from '../../hooks/api/useRecurringTransactions';
@@ -36,29 +36,6 @@ interface TransactionListProps {
   /** Account statement: transfers count with their sign in the day total and in each row. */
   statementAccountId?: string;
 }
-
-const formatDateHeader = (date: Date | string): string => {
-  const d = date instanceof Date ? date : (typeof date === 'string' ? parseDateFromAPI(date) : new Date());
-  
-  if (isNaN(d.getTime())) {
-    return '';
-  }
-  
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const yesterday = new Date(today);
-  yesterday.setDate(yesterday.getDate() - 1);
-  const dateToCompare = new Date(d);
-  dateToCompare.setHours(0, 0, 0, 0);
-
-  if (dateToCompare.getTime() === today.getTime()) {
-    return 'Hoje';
-  } else if (dateToCompare.getTime() === yesterday.getTime()) {
-    return 'Ontem';
-  } else {
-    return formatDate(d);
-  }
-};
 
 /**
  * Day total. Lists: income minus expenses (transfers don't count). Account statement: everything

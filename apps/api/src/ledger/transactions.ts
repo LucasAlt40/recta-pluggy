@@ -5,6 +5,7 @@ import { audit, changes } from './audit.js';
 import { billToPayOn, billTotals, billWindowForMonth, ensureBill, ensureBillForDate } from './bills.js';
 import { requireCategoryByName } from './categories.js';
 import { addMonths, today } from './dates.js';
+import { lockTransactionRow } from './lock.js';
 import { dec, splitInstallments, type Money } from './money.js';
 
 type Db = Prisma.TransactionClient;
@@ -297,11 +298,18 @@ export async function updateTransaction(db: Db, id: string, patch: EntryPatch): 
   return updated;
 }
 
-/** Deletes a transaction; a transfer leg takes its counterpart (and bill payment) with it. */
+/**
+ * Deletes a manual transaction; a transfer leg takes its manual counterpart (and bill payment)
+ * with it. Bank transactions are never deleted: a bank counterpart only loses the link.
+ */
 export async function deleteTransaction(db: Db, id: string): Promise<string[]> {
   const current = await db.transaction.findUnique({ where: { id } });
   if (!current || current.deletedAt) throw new NotFoundError('Transaction');
-  const other = await counterpartOf(db, id);
+  if (current.source === 'PLUGGY') {
+    throw new BadRequestError('Transações do Open Finance não podem ser excluídas. Para não contá-la, escolha "Não contar" em "Como conta".');
+  }
+  const linked = await counterpartOf(db, id);
+  const other = linked?.source === 'PLUGGY' ? null : linked;
   const ids = other ? [id, other.id] : [id];
   await db.transaction.deleteMany({ where: { id: { in: ids } } });
   await audit(db, { entity: 'transaction', entityId: id, action: 'delete', diff: other ? { leg: current, counterpart: other } : current });
@@ -337,6 +345,7 @@ export interface ProviderPatch {
  * the bank's and cannot be edited.
  */
 export async function updateProviderTransaction(db: Db, id: string, patch: ProviderPatch): Promise<Transaction> {
+  await lockTransactionRow(db, id); // a sync may be writing this row
   const current = await db.transaction.findUnique({ where: { id } });
   if (!current || current.deletedAt) throw new NotFoundError('Transaction');
   const locked = new Set<string>(Array.isArray(current.userLockedFields) ? (current.userLockedFields as string[]) : []);

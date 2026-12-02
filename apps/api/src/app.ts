@@ -220,6 +220,11 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       },
     });
     app.setNotFoundHandler((request, reply) => {
+      // A build file that no longer exists is a 404, never the page: a browser (or the service
+      // worker) that keeps HTML in place of a script shows a blank screen.
+      if (request.url.startsWith('/assets/')) {
+        return reply.status(404).header('Cache-Control', 'no-store').type('text/plain').send('Not found');
+      }
       if ((request.method === 'GET' || request.method === 'HEAD') && !request.url.startsWith('/api')) {
         return reply.header('Cache-Control', 'no-cache').sendFile('index.html');
       }

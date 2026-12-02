@@ -14,6 +14,7 @@
 import type { Prisma, Transaction, TransactionNature } from '../generated/prisma/client.js';
 import { prisma } from '../shared/db/prisma.js';
 import { audit } from './audit.js';
+import { lockTransactionRow } from './lock.js';
 
 type Db = Prisma.TransactionClient;
 
@@ -122,7 +123,7 @@ export async function runMatching(db: Db = prisma as unknown as Db): Promise<Mat
   // Refunds ↔ purchases.
   const refunds = await db.transaction.findMany({
     where: { nature: 'REFUND', deletedAt: null, refundOfId: null },
-    select: { id: true, accountId: true, date: true, amount: true, description: true, categoryId: true, userLockedFields: true },
+    select: { id: true, accountId: true, date: true, amount: true, description: true },
   });
   const taken = new Set(
     (await db.transaction.findMany({ where: { refundOfId: { not: null } }, select: { refundOfId: true } })).map((r) => r.refundOfId!),
@@ -144,7 +145,10 @@ export async function runMatching(db: Db = prisma as unknown as Db): Promise<Mat
     const match = purchases.find((p) => !taken.has(p.id) && merchantKey(p.description) === key);
     if (!match) continue;
     taken.add(match.id);
-    const locked = Array.isArray(r.userLockedFields) ? (r.userLockedFields as string[]) : [];
+    // The owner may have edited the refund since the list was read.
+    await lockTransactionRow(db, r.id);
+    const fresh = await db.transaction.findUniqueOrThrow({ where: { id: r.id }, select: { userLockedFields: true } });
+    const locked = Array.isArray(fresh.userLockedFields) ? (fresh.userLockedFields as string[]) : [];
     await db.transaction.update({
       where: { id: r.id },
       data: { refundOfId: match.id, ...(locked.includes('categoryId') ? {} : { categoryId: match.categoryId }) },
@@ -160,6 +164,7 @@ export async function runMatching(db: Db = prisma as unknown as Db): Promise<Mat
 
 /** Owner links two legs by hand (e.g. a transfer the matcher could not see). */
 export async function linkManually(db: Db, outId: string, inId: string): Promise<void> {
+  for (const id of [outId, inId].sort()) await lockTransactionRow(db, id);
   const [o, i] = await Promise.all([db.transaction.findUniqueOrThrow({ where: { id: outId } }), db.transaction.findUniqueOrThrow({ where: { id: inId } })]);
   if (!o.amount.isNegative() || !i.amount.isPositive()) throw new Error('Expected an outgoing and an incoming leg');
   const account = await db.account.findUniqueOrThrow({ where: { id: i.accountId } });

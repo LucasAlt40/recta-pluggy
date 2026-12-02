@@ -4,7 +4,8 @@
  * - Built assets (/assets/*, hashed names) are cached once (cache first).
  * - Pages: network first; offline, the last app shell is shown (it then says it is offline).
  */
-const VERSION = 'recta-v1';
+// v2: drops the v1 cache, which could hold a page in place of a script (blank screen).
+const VERSION = 'recta-v2';
 const SHELL = ['/', '/manifest.webmanifest', '/icon-192.png', '/icon-512.png'];
 /** Built files of old versions pile up after each update: keep only the most recent ones. */
 const MAX_ASSETS = 120;
@@ -13,6 +14,8 @@ async function trimAssets(cache) {
   const assets = (await cache.keys()).filter((r) => new URL(r.url).pathname.startsWith('/assets/'));
   for (const old of assets.slice(0, Math.max(0, assets.length - MAX_ASSETS))) await cache.delete(old);
 }
+
+const isHtml = (res) => (res.headers.get('content-type') || '').includes('text/html');
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -34,8 +37,11 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(VERSION).then((c) => c.put('/', copy));
+          // Only the real page: an error (e.g. 502 while the server restarts) never replaces it.
+          if (res.ok && isHtml(res)) {
+            const copy = res.clone();
+            caches.open(VERSION).then((c) => c.put('/', copy));
+          }
           return res;
         })
         .catch(() => caches.match('/')),
@@ -49,7 +55,7 @@ self.addEventListener('fetch', (event) => {
         (hit) =>
           hit ||
           fetch(request).then((res) => {
-            if (res.ok) {
+            if (res.ok && !isHtml(res)) {
               const copy = res.clone();
               caches.open(VERSION).then((c) => c.put(request, copy).then(() => trimAssets(c)));
             }

@@ -106,6 +106,30 @@ export const parseDateFromAPI = (dateString: string | Date): Date => {
 };
 
 
+/** Day header of transaction lists: "Hoje", "Ontem" or the date. */
+export const formatDateHeader = (date: Date | string): string => {
+  const d = date instanceof Date ? date : (typeof date === 'string' ? parseDateFromAPI(date) : new Date());
+  
+  if (isNaN(d.getTime())) {
+    return '';
+  }
+  
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+  const dateToCompare = new Date(d);
+  dateToCompare.setHours(0, 0, 0, 0);
+
+  if (dateToCompare.getTime() === today.getTime()) {
+    return 'Hoje';
+  } else if (dateToCompare.getTime() === yesterday.getTime()) {
+    return 'Ontem';
+  } else {
+    return formatDate(d);
+  }
+};
+
 /** "1 dia" / "3 dias": count with the right Portuguese form (no more "dia(s)"). */
 export const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
 

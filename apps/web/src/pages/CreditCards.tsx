@@ -6,7 +6,7 @@ import { useTransactions } from "../context/TransactionsContext";
 import { useI18n } from "../context/I18nContext";
 import { useCurrency } from "../context/CurrencyContext";
 import { PageHeader } from "../components/PageHeader";
-import { formatCurrency, parseDateFromAPI } from "../utils/format";
+import { formatCurrency, formatDateHeader } from "../utils/format";
 import {
   CreditCard,
   Calendar,
@@ -15,6 +15,7 @@ import {
   AlertCircle,
   Plus,
   HelpCircle,
+  Lock,
   Users,
 } from "lucide-react";
 import { AccountActionsMenu } from "../components/AccountActionsMenu";
@@ -64,6 +65,25 @@ function bestDayToBuy(card: { closingDay?: number | null; dueDay?: number | null
   if (card.closingDay) return card.closingDay;
   const result = (card.dueDay ?? 1) - (card.bestDayOffset ?? 10);
   return result <= 0 ? 30 + result : result;
+}
+
+/** Bill status pill on the big card: closed bills get a solid, high-contrast label. */
+function BillStatusBadge({ status, label }: { status: 'OPEN' | 'CLOSED' | 'PARTIAL' | 'PAID' | 'OVERDUE'; label: string }) {
+  const Icon = status === 'OPEN' ? Clock : status === 'PAID' ? CheckCircle2 : status === 'OVERDUE' ? AlertCircle : Lock;
+  const tone =
+    status === 'OPEN'
+      ? 'bg-black/25 text-white'
+      : status === 'PAID'
+      ? 'bg-positive text-white'
+      : status === 'OVERDUE'
+      ? 'bg-negative text-white'
+      : 'bg-white text-[#16161d]';
+  return (
+    <span className={`inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide shadow-sm ${tone}`}>
+      <Icon className="h-3.5 w-3.5" strokeWidth={2.5} aria-hidden="true" />
+      {label}
+    </span>
+  );
 }
 
 const CreditCards = () => {
@@ -211,6 +231,19 @@ const CreditCards = () => {
     );
   }, [invoiceTransactions, invoiceSearch, invoiceKind, invoiceWho, baseCurrency]);
 
+  // One group per day, newest first. The API sends the payments after all the purchases, so the
+  // list is grouped here instead of following its order (a day would show up twice).
+  const visibleInvoiceDays = useMemo(() => {
+    const days = new Map<string, { key: string; date: Date; items: Transaction[] }>();
+    for (const item of visibleInvoiceTransactions) {
+      const key = format(item.date, 'yyyy-MM-dd');
+      const day = days.get(key);
+      if (day) day.items.push(item);
+      else days.set(key, { key, date: item.date, items: [item] });
+    }
+    return [...days.values()].sort((a, b) => b.key.localeCompare(a.key));
+  }, [visibleInvoiceTransactions]);
+
   // One-off vs installments in this bill, and what installments still commit in future bills.
   const invoiceSplit = useMemo(() => {
     let single = 0;
@@ -272,6 +305,28 @@ const CreditCards = () => {
       paymentTransactions,
     };
   }, [invoiceData, convertTransaction]);
+
+  // Where the selected bill stands, so a closed bill is impossible to miss (owner, 2026-12-02).
+  // Dates come as UTC midnights: read the day and month straight from the string.
+  const billState = useMemo(() => {
+    if (!invoiceData?.status || invoiceData.source === 'PROVIDER') return null;
+    const ddmm = (iso?: string) => (iso ? `${iso.slice(8, 10)}/${iso.slice(5, 7)}` : null);
+    const closing = ddmm(invoiceData.closingDate);
+    const due = ddmm(invoiceData.dueDate);
+    const closed = invoiceData.status !== 'OPEN';
+    const labels = { OPEN: 'Aberta', CLOSED: 'Fechada', PARTIAL: 'Paga em parte', PAID: 'Paga', OVERDUE: 'Vencida' } as const;
+    return {
+      status: invoiceData.status,
+      closed,
+      label: labels[invoiceData.status],
+      closing,
+      due,
+      // The card subtitle: when it closes, or that it closed and when it is due.
+      subtitle: closed
+        ? `Fatura fechada${due ? ` · vence ${due}` : ''}`
+        : `Fatura aberta${closing ? ` · fecha ${closing}` : ''}`,
+    };
+  }, [invoiceData]);
 
   // Invoice of each card in the selected month (shown on the card picker tiles)
   const creditCardsInvoices = useCreditCardInvoiceTotals(
@@ -587,10 +642,51 @@ const CreditCards = () => {
                 type={AccountType.CREDIT}
                 color={selectedAccount.color}
                 title={selectedAccount.name}
-                subtitle={t.invoice}
+                subtitle={billState?.subtitle ?? t.invoice}
+                badge={billState ? <BillStatusBadge status={billState.status} label={billState.label} /> : undefined}
                 amount={<MoneyText value={invoiceStats.total} currency={baseCurrency} size="xl" className="text-white" />}
-                className="mb-6"
+                className={billState?.closed ? 'mb-4' : 'mb-6'}
               />
+
+              {billState?.closed && (
+                <div
+                  role="status"
+                  className={`mb-6 flex items-start gap-3 rounded-xl border p-3 text-sm ${
+                    billState.status === 'PAID'
+                      ? 'border-positive/30 bg-positive-soft'
+                      : billState.status === 'OVERDUE'
+                      ? 'border-negative/30 bg-negative-soft'
+                      : 'border-warning/40 bg-warning/10'
+                  }`}
+                >
+                  {billState.status === 'PAID' ? (
+                    <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-positive" aria-hidden="true" />
+                  ) : billState.status === 'OVERDUE' ? (
+                    <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-negative" aria-hidden="true" />
+                  ) : (
+                    <Lock className="mt-0.5 h-4 w-4 shrink-0 text-warning" aria-hidden="true" />
+                  )}
+                  <div className="min-w-0">
+                    <div className="font-semibold text-content">
+                      {billState.status === 'PAID'
+                        ? 'Fatura fechada e paga'
+                        : billState.status === 'OVERDUE'
+                        ? `Fatura vencida${billState.due ? ` em ${billState.due}` : ''}`
+                        : `Fatura fechada${billState.closing ? ` em ${billState.closing}` : ''}`}
+                    </div>
+                    <div className="text-content-secondary">
+                      {billState.status === 'PAID'
+                        ? 'Nada a pagar nesta fatura.'
+                        : <>
+                            <span className="font-semibold tabular-nums text-content">{formatCurrency(invoiceStats.total, baseCurrency)}</span>
+                            {billState.status === 'PARTIAL' ? ' ainda a pagar' : ' a pagar'}
+                            {billState.due && billState.status !== 'OVERDUE' ? ` até ${billState.due}` : ''}.
+                          </>}{' '}
+                      Compras novas já entram na próxima fatura.
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="space-y-6">
                 <div>
@@ -754,9 +850,27 @@ const CreditCards = () => {
                 </div>
 
                 <div className="sm:text-end">
-                  <div className="text-sm font-medium text-content-secondary">
-                    {t.invoice} (
-                    {format(selectedMonth, "MMMM", { locale: currentLocale })})
+                  <div className="flex items-center gap-2 text-sm font-medium text-content-secondary sm:justify-end">
+                    <span>
+                      {t.invoice} (
+                      {format(selectedMonth, "MMMM", { locale: currentLocale })})
+                    </span>
+                    {billState && (
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold uppercase tracking-wide ${
+                          billState.status === 'OPEN'
+                            ? 'bg-surface-sunken text-content-secondary'
+                            : billState.status === 'PAID'
+                            ? 'bg-positive-soft text-positive'
+                            : billState.status === 'OVERDUE'
+                            ? 'bg-negative-soft text-negative'
+                            : 'bg-warning/15 text-warning'
+                        }`}
+                      >
+                        {billState.closed && billState.status !== 'PAID' && <Lock className="h-3 w-3" aria-hidden="true" />}
+                        {billState.label}
+                      </span>
+                    )}
                   </div>
                   <div className="text-2xl font-rounded font-semibold tabular-nums text-content">
                     {formatCurrency(invoiceStats.total, baseCurrency)}
@@ -775,7 +889,12 @@ const CreditCards = () => {
                       </span>
                     </div>
                   )}
-                  {selectedAccount.dueDay ? (
+                  {billState?.due ? (
+                  <div className="text-xs text-content-tertiary">
+                    {billState.closed && billState.closing ? `Fechou ${billState.closing} · ` : billState.closing ? `Fecha ${billState.closing} · ` : ''}
+                    {t.dueDay} {billState.due}
+                  </div>
+                  ) : selectedAccount.dueDay ? (
                   <div className="text-xs text-content-tertiary">
                     {t.dueDay} {selectedAccount.dueDay}/
                     {/* The invoice month is the month it closes in: due later that month, or in the next one. */}
@@ -913,7 +1032,12 @@ const CreditCards = () => {
                               {t.invoiceSearchNoResults}
                             </div>
                           )}
-                          {visibleInvoiceTransactions.map((t_item: Transaction) => {
+                          {visibleInvoiceDays.map((day) => (
+                            <section key={day.key} aria-label={formatDateHeader(day.date)} className="mt-3 first:mt-0">
+                              <h4 className="-mx-2 rounded-lg bg-surface-sunken px-2 py-1.5 text-[13px] font-semibold tabular-nums text-content-secondary">
+                                {formatDateHeader(day.date)}
+                              </h4>
+                              {day.items.map((t_item: Transaction) => {
                       // Identificar transação de pagamento de fatura
                       const isPayment = t_item.isBillPayment === true;
                       // Payments and refunds lower the bill; purchases raise it.
@@ -930,18 +1054,7 @@ const CreditCards = () => {
                               </div>
                               {/* Pieces wrap whole to the next line on phones instead of squeezing into columns. */}
                               <div className="text-[13px] text-content-secondary flex flex-wrap items-center gap-x-2 gap-y-1">
-                                <span className="whitespace-nowrap">
-                                {(() => {
-                                  try {
-                                    const transactionDate = t_item.date instanceof Date ? t_item.date : parseDateFromAPI(String(t_item.date));
-                                    if (isNaN(transactionDate.getTime())) return '';
-                                    return format(transactionDate, "dd/MM");
-                                  } catch {
-                                    return '';
-                                  }
-                                })()} •{" "}
-                                {t_item.category}
-                                </span>
+                                {t_item.category && <span className="whitespace-nowrap">{t_item.category}</span>}
                                 {t_item.installmentNumber && (t_item.totalInstallments ?? 0) > 1 && (
                                   <span className="whitespace-nowrap text-content-tertiary">
                                     {t_item.installmentNumber}/{t_item.totalInstallments}
@@ -1003,7 +1116,9 @@ const CreditCards = () => {
                           </div>
                         </div>
                       );
-                    })}
+                              })}
+                            </section>
+                          ))}
                       </>
                     )}
                     </>

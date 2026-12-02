@@ -159,7 +159,7 @@ describe('importação de transações', () => {
     expect(await prisma.transaction.count()).toBe(1);
   });
 
-  it('pendente recriada pelo banco com outro id: a antiga sai na hora', async () => {
+  it('pendente recriada pelo banco com outro id: a mesma linha passa para o id novo, sem duplicar', async () => {
     const pending = pluggyTx('card', { amount: 40, type: 'DEBIT', status: 'PENDING', date: recent(3) });
     pluggy.transactions.set('card', [pending]);
     const id = await connect();
@@ -168,11 +168,11 @@ describe('importação de transações', () => {
     pluggy.transactions.set('card', [posted]);
     bump();
     await syncConnection(id, 'SCHEDULE');
-    expect((await local(pending.id)).deletedAt).not.toBeNull();
-    expect(await prisma.transaction.count({ where: { deletedAt: null } })).toBe(1);
+    expect(await prisma.transaction.count()).toBe(1);
+    expect(await local(posted.id)).toMatchObject({ status: 'POSTED', deletedAt: null });
   });
 
-  it('sumiu do banco: marcada na 1ª vez, removida na 2ª, restaurada se voltar', async () => {
+  it('sumiu do banco: marcada na 1ª vez, removida se faltar em outra atualização da Pluggy, restaurada se voltar', async () => {
     const tx = pluggyTx('bank', { amount: -70, type: 'DEBIT', date: recent(2) });
     const other = pluggyTx('bank', { amount: -10, type: 'DEBIT', date: recent(1) });
     pluggy.transactions.set('bank', [tx, other]);
@@ -186,6 +186,10 @@ describe('importação de transações', () => {
     await syncConnection(id, 'MANUAL', { force: true });
     expect(await local(tx.id)).toMatchObject({ deletedAt: null });
     expect((await local(tx.id)).missingSince).not.toBeNull();
+    // Ler de novo a mesma atualização não prova nada.
+    await syncConnection(id, 'MANUAL', { force: true });
+    expect((await local(tx.id)).deletedAt).toBeNull();
+    bump();
     await syncConnection(id, 'MANUAL', { force: true });
     expect((await local(tx.id)).deletedAt).not.toBeNull();
     pluggy.transactions.set('bank', [tx, other]);

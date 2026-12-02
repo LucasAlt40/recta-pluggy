@@ -62,6 +62,8 @@ const PageLoader = () => (
 const LazyLoadErrorFallback = ({ error, retry }: { error: Error; retry: () => void }) => {
   const isChunkError = 
     error.message?.includes('Failed to fetch dynamically imported module') ||
+    error.message?.includes('error loading dynamically imported module') || // Firefox
+    error.message?.includes('Importing a module script failed') || // Safari (iPhone)
     error.message?.includes('Loading chunk') ||
     error.message?.includes('Load chunk') ||
     error.message?.includes('text/html');

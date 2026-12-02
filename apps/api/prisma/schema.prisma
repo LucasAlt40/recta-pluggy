@@ -627,6 +627,8 @@ model Connection {
   consentExpiresAt  DateTime?        @map("consent_expires_at")
   lastCheckAt       DateTime?        @map("last_check_at")       // last time Recta asked Pluggy
   lastIngestAt      DateTime?        @map("last_ingest_at")      // last time data was imported
+  // providerUpdatedAt of the last full import (epoch = Pluggy sent none); null = import again.
+  ingestedVersionAt DateTime?        @map("ingested_version_at")
   lastSuccessAt     DateTime?        @map("last_success_at")
   isActive          Boolean          @default(true) @map("is_active")
   createdAt         DateTime         @default(now()) @map("created_at")

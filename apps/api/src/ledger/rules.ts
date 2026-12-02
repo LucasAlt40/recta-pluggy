@@ -13,6 +13,7 @@ import { prisma } from '../shared/db/prisma.js';
 import { categoryKeyOf, counterpartyOf, natureOf } from '../sync/classify.js';
 import type { PluggyTransaction } from '../pluggy/types.js';
 import { audit } from './audit.js';
+import { lockTransactionRow } from './lock.js';
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -61,6 +62,23 @@ export function ruleMatches(rule: MatchFields, tx: RuleInput): boolean {
 
 const lockedOf = (value: unknown) => new Set<string>(Array.isArray(value) ? (value as string[]) : []);
 
+/** What applyRules needs of each transaction. */
+const ruleFields = {
+  id: true,
+  accountId: true,
+  amount: true,
+  nature: true,
+  categoryId: true,
+  categorySource: true,
+  ruleId: true,
+  isFamily: true,
+  refundOfId: true,
+  providerData: true,
+  userLockedFields: true,
+  account: { select: { type: true } },
+} satisfies Prisma.TransactionSelect;
+type RuleRow = Prisma.TransactionGetPayload<{ select: typeof ruleFields }>;
+
 /**
  * Re-applies bank mapping + rules to bank transactions (all, or the given ids).
  * Returns how many transactions changed.
@@ -76,27 +94,14 @@ export async function applyRules(db: Db, opts: { transactionIds?: string[] } = {
   const ownerNames = namesSetting ? (JSON.parse(namesSetting.value) as string[]) : [];
   const txs = await db.transaction.findMany({
     where: { source: 'PLUGGY', deletedAt: null, ...(opts.transactionIds ? { id: { in: opts.transactionIds } } : {}) },
-    select: {
-      id: true,
-      accountId: true,
-      amount: true,
-      nature: true,
-      categoryId: true,
-      categorySource: true,
-      ruleId: true,
-      isFamily: true,
-      refundOfId: true,
-      providerData: true,
-      userLockedFields: true,
-      account: { select: { type: true } },
-    },
+    select: ruleFields,
   });
 
   const hits = new Map<string, number>();
-  let changed = 0;
-  for (const t of txs) {
+  /** What the row should have, or null when it already has it. */
+  const resolve = (t: RuleRow, countHits: boolean) => {
     const raw = t.providerData as unknown as PluggyTransaction | null;
-    if (!raw?.id) continue;
+    if (!raw?.id) return null;
     const locked = lockedOf(t.userLockedFields);
 
     // 1. Bank baseline.
@@ -122,7 +127,7 @@ export async function applyRules(db: Db, opts: { transactionIds?: string[] } = {
     let familySet = false;
     for (const r of rules) {
       if (!ruleMatches(r, input)) continue;
-      hits.set(r.id, (hits.get(r.id) ?? 0) + 1);
+      if (countHits) hits.set(r.id, (hits.get(r.id) ?? 0) + 1);
       if (!natureSet && r.setNature) {
         nature = r.setNature;
         natureSet = true;
@@ -148,10 +153,20 @@ export async function applyRules(db: Db, opts: { transactionIds?: string[] } = {
     }
     if (locked.has('isFamily') || !familySet) isFamily = t.isFamily;
 
-    if (nature !== t.nature || categoryId !== t.categoryId || source !== t.categorySource || ruleId !== t.ruleId || isFamily !== t.isFamily) {
-      await db.transaction.update({ where: { id: t.id }, data: { nature, categoryId, categorySource: source, ruleId, isFamily } });
-      changed += 1;
-    }
+    const same = nature === t.nature && categoryId === t.categoryId && source === t.categorySource && ruleId === t.ruleId && isFamily === t.isFamily;
+    return same ? null : { nature, categoryId, categorySource: source, ruleId, isFamily };
+  };
+
+  let changed = 0;
+  for (const t of txs) {
+    if (!resolve(t, true)) continue;
+    // The owner may have edited it since the list was read: decide again on the current row.
+    await lockTransactionRow(db, t.id);
+    const fresh = await db.transaction.findFirst({ where: { id: t.id, deletedAt: null }, select: ruleFields });
+    const data = fresh && resolve(fresh, false);
+    if (!data) continue;
+    await db.transaction.update({ where: { id: t.id }, data });
+    changed += 1;
   }
 
   if (!opts.transactionIds) {

@@ -14,6 +14,7 @@ import { prisma } from '../shared/db/prisma.js';
 import { BadRequestError, NotFoundError } from '../shared/errors/index.js';
 import { audit } from './audit.js';
 import { addDays } from './dates.js';
+import { lockTransactionRow } from './lock.js';
 import { dec, splitInstallments, type Money } from './money.js';
 import { reopenedReviewMonth } from './pending.js';
 import { applyRules, normalizeText } from './rules.js';
@@ -185,8 +186,11 @@ interface UndoData {
 /** The history shows the latest changes first, and those happen on the legs. */
 export const touchEntry = (db: Db, id: string) => db.pendingEntry.update({ where: { id }, data: { updatedAt: new Date() } });
 
-async function linkLeg(db: Db, leg: LegFull, t: Transaction, by: MatchOrigin): Promise<void> {
+async function linkLeg(db: Db, leg: LegFull, candidate: Transaction, by: MatchOrigin): Promise<void> {
   const { entry } = leg;
+  // The owner may have edited it since the candidates were read.
+  await lockTransactionRow(db, candidate.id);
+  const t = await db.transaction.findUniqueOrThrow({ where: { id: candidate.id } });
   const locked = lockedOf(t.userLockedFields);
   const copied: UndoData['copied'] = {};
   const data: Prisma.TransactionUncheckedUpdateInput = {};
@@ -238,6 +242,7 @@ async function reopenLeg(db: Db, leg: LegFull): Promise<void> {
 async function restoreTransaction(db: Db, leg: LegFull): Promise<void> {
   const undo = leg.undoData as unknown as UndoData | null;
   if (!leg.transactionId || !undo) return;
+  await lockTransactionRow(db, leg.transactionId);
   const t = await db.transaction.findUnique({ where: { id: leg.transactionId } });
   if (!t) return;
   const locked = lockedOf(t.userLockedFields);

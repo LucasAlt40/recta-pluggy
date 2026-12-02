@@ -1,8 +1,10 @@
 /**
  * Credit card bills of a connected card.
  *
- * 1. Provider bills (GET /bills) are stored with their real closing/due dates and totals.
- * 2. The card's closing/due day are derived from the latest bill (unless the owner set them).
+ * 1. Provider bills (GET /bills) are stored with their real closing/due dates and totals. The
+ *    stored ones keep their purchases when the answer does not bring them (the request failed, or
+ *    the bill is too old for the provider's list).
+ * 2. The card's closing/due day are derived from the latest bill.
  * 3. Every card movement gets exactly one bill: the provider's billId when present; otherwise
  *    the provider bill whose period contains the date, or an inferred bill (open bill, future
  *    installments) from the closing day.
@@ -42,6 +44,20 @@ export function closingDateOf(b: PluggyBill): Date {
 async function upsertProviderBills(db: Db, card: Account, bills: PluggyBill[], counters: BillCounters): Promise<CardBill[]> {
   const sorted = [...bills].sort((a, b) => closingDateOf(a).getTime() - closingDateOf(b).getTime());
   let previousClosing: Date | null = null;
+  if (sorted.length) {
+    // The bill before the first one may have left the provider's list: the period still starts there.
+    const first = closingDateOf(sorted[0]);
+    const before = await db.cardBill.findFirst({
+      where: {
+        accountId: card.id,
+        origin: 'PROVIDER',
+        closingDate: { lt: first, gte: addDays(first, -45) },
+        OR: [{ pluggyBillId: null }, { pluggyBillId: { notIn: bills.map((b) => b.id) } }],
+      },
+      orderBy: { closingDate: 'desc' },
+    });
+    previousClosing = before?.closingDate ?? null;
+  }
   const stored: CardBill[] = [];
   for (const b of sorted) {
     const closingDate = closingDateOf(b);
@@ -86,8 +102,14 @@ export async function syncCardBills(card: Account, bills: PluggyBill[]): Promise
   const counters = emptyBillCounters();
   await prisma.$transaction(
     async (db) => {
-      const providerBills = await upsertProviderBills(db, card, bills, counters);
-      const latest = providerBills[providerBills.length - 1];
+      const received = await upsertProviderBills(db, card, bills, counters);
+      const kept = await db.cardBill.findMany({
+        where: { accountId: card.id, origin: 'PROVIDER', id: { notIn: received.map((b) => b.id) } },
+        orderBy: { closingDate: 'asc' },
+      });
+      // Received first: if the bank moved a closing date and two periods overlap, the new one wins.
+      const providerBills = [...received, ...kept];
+      const latest = received[received.length - 1] ?? kept[kept.length - 1];
 
       // Closing/due day follow the bank's latest bill (it moves with weekends and holidays).
       let settings = card;
@@ -98,7 +120,7 @@ export async function syncCardBills(card: Account, bills: PluggyBill[]): Promise
         });
       }
 
-      const byProviderId = new Map(providerBills.map((b) => [b.pluggyBillId!, b]));
+      const byProviderId = new Map(providerBills.flatMap((b) => (b.pluggyBillId ? [[b.pluggyBillId, b] as const] : [])));
       const lastClosing = latest?.closingDate.getTime() ?? -Infinity;
       const movements = await db.transaction.findMany({
         where: { accountId: card.id, deletedAt: null },
@@ -123,7 +145,11 @@ export async function syncCardBills(card: Account, bills: PluggyBill[]): Promise
       }
 
       // 4. Payments → the latest bill closed on or before the payment date.
-      const allBills = await db.cardBill.findMany({ where: { accountId: card.id }, orderBy: { closingDate: 'asc' } });
+      // An inferred bill left without purchases (they went back to the bank's bill) receives none.
+      const allBills = await db.cardBill.findMany({
+        where: { accountId: card.id, ...(providerBills.length ? { OR: [{ origin: 'PROVIDER' }, { transactions: { some: {} } }] } : {}) },
+        orderBy: { closingDate: 'asc' },
+      });
       for (const t of movements) {
         if (t.nature !== 'CARD_BILL_PAYMENT' || t.amount.lte(0)) continue;
         const target = [...allBills].reverse().find((b) => b.closingDate.getTime() <= t.date.getTime()) ?? allBills[0];
