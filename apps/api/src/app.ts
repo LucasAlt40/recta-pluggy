@@ -34,6 +34,7 @@ import { insightRoutes } from './modules/insights/index.js';
 import { investmentRoutes } from './modules/investments/index.js';
 import { inboxRoutes, syncStatusRoutes } from './modules/inbox/index.js';
 import { pendingRoutes } from './modules/pending/index.js';
+import { WALLET_TAP_ROUTE, walletRoutes } from './modules/wallet/index.js';
 import { startPendingCleanup } from './sync/pending-cleanup.js';
 import { startSyncScheduler } from './sync/scheduler.js';
 
@@ -41,6 +42,9 @@ const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 
 /** The only API routes reachable without a session. Everything else is denied by default. */
 const PUBLIC_ROUTES = new Set(['GET /api/health', 'POST /api/auth/login', 'POST /api/auth/logout']);
+
+/** Called by the iPhone Shortcut with its own Bearer token (checked in the route), not a session. */
+const TOKEN_ROUTES = new Set([WALLET_TAP_ROUTE]);
 
 export interface BuildAppOptions {
   /** Called for every registered route (used by tests to sweep all routes). */
@@ -126,6 +130,8 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       // sends an Origin, it must match the host.
       api.addHook('onRequest', async (request, reply) => {
         if (SAFE_METHODS.has(request.method)) return;
+        // A Bearer token is not sent by the browser on its own, so it cannot be forged cross-site.
+        if (TOKEN_ROUTES.has(`${request.method} ${request.routeOptions.url ?? request.url}`)) return;
         const origin = request.headers.origin;
         if (origin) {
           let originHost: string | null = null;
@@ -152,7 +158,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       const requireSession = authMiddleware();
       api.addHook('onRequest', async (request, reply) => {
         const routeUrl = request.routeOptions.url ?? request.url;
-        if (PUBLIC_ROUTES.has(`${request.method} ${routeUrl}`)) return;
+        if (PUBLIC_ROUTES.has(`${request.method} ${routeUrl}`) || TOKEN_ROUTES.has(`${request.method} ${routeUrl}`)) return;
         await requireSession(request, reply);
       });
 
@@ -191,6 +197,7 @@ export async function buildApp(options: BuildAppOptions = {}): Promise<FastifyIn
       await api.register(inboxRoutes, { prefix: '/inbox' });
       await api.register(syncStatusRoutes, { prefix: '/sync' });
       await api.register(pendingRoutes, { prefix: '/pending' });
+      await api.register(walletRoutes, { prefix: '/wallet' });
     },
     { prefix: '/api' },
   );

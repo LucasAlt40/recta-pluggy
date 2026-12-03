@@ -55,6 +55,18 @@ export const keptReviewMonth = (reviewMonth: string, now = today()) =>
 export const reopenedReviewMonth = (reviewMonth: string, now = today()) => (isPastDeadline(reviewMonth, now) ? monthKey(now) : reviewMonth);
 
 // ---------------------------------------------------------------------------
+// Apple Pay taps the bank does not send (probably declined)
+// ---------------------------------------------------------------------------
+
+/** An Apple Pay entry the bank has not sent after this many days may have been declined. */
+export const MAYBE_DECLINED_DAYS = 7;
+/** ...and is cleaned after this many, if the bank sent new data since the tap (wallet.ts). */
+export const NOT_ARRIVED_DAYS = 15;
+
+export const isMaybeDeclined = (entry: { origin: string; date: Date }, now = today()) =>
+  entry.origin === 'APPLE_PAY' && Math.round((now.getTime() - entry.date.getTime()) / 86_400_000) >= MAYBE_DECLINED_DAYS;
+
+// ---------------------------------------------------------------------------
 // Effects on the numbers
 // ---------------------------------------------------------------------------
 

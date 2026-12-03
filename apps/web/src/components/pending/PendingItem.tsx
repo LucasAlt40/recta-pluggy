@@ -1,8 +1,8 @@
 /** One pending entry in a list: what it is, where each side stands and what can be done. */
 import { useState } from 'react';
 import { format } from 'date-fns';
-import { ArrowLeftRight, Check, CreditCard, Hourglass, Pencil, RotateCcw, Trash2, Undo2, type LucideIcon } from 'lucide-react';
-import { Button, MoneyText } from '../ui';
+import { AlertTriangle, ArrowLeftRight, Check, CreditCard, Hourglass, Pencil, RotateCcw, Smartphone, Trash2, Undo2, type LucideIcon } from 'lucide-react';
+import { Badge, Button, MoneyText } from '../ui';
 import { useToastContext } from '../../context/ToastContext';
 import { usePendingAction, type PendingAction, type PendingEntry, type PendingLeg, type PendingSuggestion } from '../../hooks/api/usePending';
 import { parseDateFromAPI } from '../../utils/format';
@@ -22,8 +22,9 @@ const LEG_STATUS: Record<PendingLeg['status'], string> = {
 
 const ICONS: Record<PendingEntry['kind'], LucideIcon> = { EXPENSE: Hourglass, INCOME: Hourglass, TRANSFER: ArrowLeftRight, BILL_PAYMENT: CreditCard };
 
-const legText = (leg: PendingLeg) => {
+const legText = (leg: PendingLeg, entry: PendingEntry) => {
   if (leg.processing) return 'banco processando (ainda conta)';
+  if (leg.status === 'EXPIRED' && entry.expiredBy === 'NOT_ARRIVED') return 'não chegou do banco em 15 dias (talvez recusada)';
   const when = leg.transaction ? ` em ${dayMonth(leg.transaction.date)}` : '';
   return `${LEG_STATUS[leg.status]}${when}`;
 };
@@ -59,6 +60,16 @@ export function PendingItem({ entry, suggestions = [], review = false }: { entry
         </span>
         <div className="min-w-0 flex-1">
           <p className="break-words text-[15px] font-medium leading-5 text-content">{pendingTitle(entry)}</p>
+          {(entry.origin === 'APPLE_PAY' || entry.maybeDeclined) && (
+            <div className="mt-0.5 flex flex-wrap gap-1">
+              {entry.origin === 'APPLE_PAY' && <Badge icon={Smartphone}>Apple Pay</Badge>}
+              {entry.maybeDeclined && (
+                <Badge tone="warning" icon={AlertTriangle}>
+                  Não chegou do banco — talvez recusada
+                </Badge>
+              )}
+            </div>
+          )}
           <p className="text-[12px] text-content-secondary">
             {[dayMonth(entry.date), entry.legs.map((l) => l.accountName).join(' → '), entry.installments > 1 ? `${entry.installments}x` : null]
               .filter(Boolean)
@@ -68,7 +79,7 @@ export function PendingItem({ entry, suggestions = [], review = false }: { entry
             entry.legs.map((l) => (
               <p key={l.id} className="break-words text-[12px] text-content-tertiary">
                 {two ? `${l.accountName}: ` : ''}
-                {legText(l)}
+                {legText(l, entry)}
                 {l.transaction && Math.abs(l.transaction.amount) !== Math.abs(l.amount) && entry.installments === 1 && (
                   <>
                     {' · '}

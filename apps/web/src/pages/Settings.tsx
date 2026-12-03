@@ -45,6 +45,7 @@ import {
   useDeleteCategory,
 } from "../hooks/api/useCategories";
 import { CategoryType } from "../lib/enums";
+import { ApplePaySettings } from "../components/wallet/ApplePaySettings";
 
 const SettingsPage = () => {
   const { baseCurrency, setBaseCurrency, getCurrencyInfo } = useCurrency();
@@ -222,6 +223,8 @@ const SettingsPage = () => {
           </div>
         </div>
       </div>
+
+      <ApplePaySettings />
 
       {/* Aparência / Tema */}
       <div className="surface-card p-4 sm:p-6 mb-4 sm:mb-6">

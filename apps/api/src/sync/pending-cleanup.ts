@@ -9,6 +9,7 @@ import { env, isTest } from '../shared/config/env.js';
 import { prisma } from '../shared/db/prisma.js';
 import { today } from '../ledger/dates.js';
 import { expirePending, hasExpired } from '../ledger/pending-entries.js';
+import { expireNotArrived, notArrivedWhere } from '../ledger/wallet.js';
 import { runPendingMatching } from '../ledger/pending-match.js';
 import { SYNC_TX_TIMEOUT_MS } from './limits.js';
 import { serialized } from './queue.js';
@@ -29,15 +30,30 @@ async function lastSync(): Promise<void> {
 
 let running: Promise<number> | null = null;
 
+/** Apple Pay taps the bank never sent: no extra sync, the bank must have sent data since anyway. */
+async function cleanNotArrived(now: Date): Promise<number> {
+  if (!(await prisma.pendingEntry.count({ where: notArrivedWhere(now) }))) return 0;
+  return serialized(() =>
+    prisma.$transaction(
+      async (db) => {
+        await runPendingMatching(db);
+        return expireNotArrived(db, now);
+      },
+      { timeout: SYNC_TX_TIMEOUT_MS },
+    ),
+  );
+}
+
 export function cleanPending(now = today()): Promise<number> {
   running ??= (async () => {
-    if (!(await hasExpired(now))) return 0;
+    const notArrived = await cleanNotArrived(now);
+    if (!(await hasExpired(now))) return notArrived;
     await lastSync();
     return serialized(() =>
       prisma.$transaction(
         async (db) => {
           await runPendingMatching(db);
-          return expirePending(db, now);
+          return notArrived + (await expirePending(db, now));
         },
         { timeout: SYNC_TX_TIMEOUT_MS },
       ),

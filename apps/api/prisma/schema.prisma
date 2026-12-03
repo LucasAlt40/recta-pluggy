@@ -143,6 +143,7 @@ model Account {
   connection        Connection?       @relation(fields: [connectionId], references: [id], onDelete: SetNull)
   balanceSnapshots  BalanceSnapshot[]
   pendingLegs       PendingLeg[]
+  walletCards       WalletCard[]
 
   @@index([type])
   @@index([connectionId])
@@ -327,10 +328,18 @@ enum PendingLegStatus {
   EXPIRED // cleaned after the monthly deadline
 }
 
+enum PendingOrigin {
+  MANUAL    // typed by the owner
+  APPLE_PAY // sent by the iPhone Shortcuts automation when a card is tapped
+}
+
 model PendingEntry {
   id           String      @id @default(uuid()) @db.Uuid
   requestKey   String      @unique @map("request_key") @db.Uuid // a double tap creates one entry
   kind         PendingKind
+  origin       PendingOrigin @default(MANUAL)
+  // NOT_ARRIVED: an Apple Pay tap the bank never sent (probably declined); null = the monthly deadline.
+  expiredBy    String?     @map("expired_by") @db.VarChar(20)
   date         DateTime    @db.Date
   amount       Decimal     @db.Decimal(15, 2) // positive, total of the purchase
   installments Int         @default(1)
@@ -350,6 +359,7 @@ model PendingEntry {
 
   category Category?    @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   legs     PendingLeg[]
+  walletTap WalletTap?
 
   @@map("pending_entries")
 }
@@ -873,4 +883,55 @@ model InvestmentSnapshot {
 
   @@unique([investmentId, date])
   @@map("investment_snapshots")
+}
+
+// ---------------------------------------------------------------------------
+// Apple Pay (iPhone Shortcuts "Transação" automation)
+// ---------------------------------------------------------------------------
+
+// A card as the Wallet names it, and the Recta account it stands for (set by the owner).
+model WalletCard {
+  id         String   @id @default(uuid()) @db.Uuid
+  name       String   @db.VarChar(120) // as the Wallet sent it the last time
+  key        String   @unique @db.VarChar(120) // normalized name
+  accountId  String?  @map("account_id") @db.Uuid
+  lastSeenAt DateTime @default(now()) @map("last_seen_at")
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  account Account?    @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  taps    WalletTap[]
+
+  @@map("wallet_cards")
+}
+
+enum WalletTapStatus {
+  CREATED       // became a pending entry
+  DUPLICATE     // the automation ran twice for the same purchase
+  UNMAPPED_CARD // waiting for the owner to say which account the card is
+  NO_AMOUNT     // the Wallet sent no amount: waiting for the owner to type it
+  FOREIGN       // not in reais: the bank amount will differ (exchange, IOF)
+  IGNORED       // the owner discarded it
+}
+
+// Every call the automation made. Nothing is lost: the Shortcut never retries.
+model WalletTap {
+  id             String          @id @default(uuid()) @db.Uuid
+  status         WalletTapStatus
+  cardId         String?         @map("card_id") @db.Uuid
+  amount         Decimal?        @db.Decimal(15, 2) // positive, in reais
+  currency       String?         @db.VarChar(8)
+  merchant       String?         @db.VarChar(120)
+  merchantKey    String?         @map("merchant_key") @db.VarChar(120)
+  occurredAt     DateTime        @map("occurred_at") // when the card was tapped
+  receivedAt     DateTime        @default(now()) @map("received_at")
+  payload        Json // as received, without the token
+  pendingEntryId String?         @unique @map("pending_entry_id") @db.Uuid
+  duplicateOfId  String?         @map("duplicate_of_id") @db.Uuid
+
+  card         WalletCard?   @relation(fields: [cardId], references: [id], onDelete: SetNull)
+  pendingEntry PendingEntry? @relation(fields: [pendingEntryId], references: [id], onDelete: SetNull)
+
+  @@index([cardId, receivedAt])
+  @@index([status])
+  @@map("wallet_taps")
 }

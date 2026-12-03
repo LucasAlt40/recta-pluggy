@@ -26,7 +26,7 @@ END $$;
 TRUNCATE transactions, transfer_links, card_bills, bill_payments, installment_plans,
   recurring_rules, recurring_series, budgets, savings_goals, sync_runs, balance_snapshots,
   investments, investment_snapshots, accounts, notifications, audit_logs,
-  pending_entries, pending_legs, pending_match_rejections, sessions;
+  pending_entries, pending_legs, pending_match_rejections, wallet_cards, wallet_taps, sessions;
 
 DELETE FROM manual_assets a
 WHERE a.kind <> 'VEHICLE'

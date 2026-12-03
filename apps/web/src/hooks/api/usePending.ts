@@ -38,6 +38,11 @@ export interface PendingReplaces {
 export interface PendingEntry {
   id: string;
   kind: PendingKind;
+  origin: 'MANUAL' | 'APPLE_PAY';
+  /** Apple Pay tap the bank has not sent after a week: maybe declined. */
+  maybeDeclined: boolean;
+  /** Why EXPIRED legs were cleaned: NOT_ARRIVED (Apple Pay never sent by the bank) or null (monthly deadline). */
+  expiredBy: 'NOT_ARRIVED' | null;
   date: string;
   amount: number;
   installments: number;

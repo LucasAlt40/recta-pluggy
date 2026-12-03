@@ -68,9 +68,21 @@ function comparable(leg: LegFull, t: Candidate, groups: Map<string, string[]>): 
   return true;
 }
 
+/**
+ * An Apple Pay tap only knows the total. When the purchase was split on the card machine, the bank
+ * sends installment 1 of n: it is the same purchase if n installments of the total give it.
+ */
+function tapInstallments(leg: LegFull, t: Candidate): number | null {
+  const n = t.totalInstallments ?? 1;
+  if (leg.entry.origin !== 'APPLE_PAY' || leg.entry.installments !== 1 || n <= 1 || t.installmentNumber !== 1 || !isCard(leg)) return null;
+  const parts = splitInstallments(leg.amount.abs(), n);
+  return [parts[0], parts[n - 1]].some((p) => p.sub(t.amount.abs()).abs().lte(ONE_CENT)) ? n : null;
+}
+
 function sameAmount(leg: LegFull, t: Candidate): boolean {
   const n = leg.entry.installments;
   const amount = t.amount.abs();
+  if (tapInstallments(leg, t)) return true;
   if (n <= 1) return (t.totalInstallments ?? 1) <= 1 && amount.equals(leg.amount.abs());
   if (t.installmentNumber !== 1 || t.totalInstallments !== n) return false;
   const parts = splitInstallments(leg.amount.abs(), n);
@@ -88,7 +100,9 @@ export function similarity(description: string | null, t: Pick<Transaction, 'des
   const words = normalizeText(description).split(' ').filter((w) => w.length >= 3);
   if (!words.length) return 0;
   const text = normalizeText([t.description, t.providerDescription, t.merchantName, t.counterpartyName].filter(Boolean).join(' '));
-  return words.filter((w) => text.includes(w)).length / words.length;
+  // Banks often glue words together ("PAG*JOSEDASILVA", "PADARIAESTRELA").
+  const compact = text.replace(/ /g, '');
+  return words.filter((w) => text.includes(w) || compact.includes(w)).length / words.length;
 }
 
 const EXPECTED_NATURES: Record<PendingEntry['kind'], TransactionNature[]> = {
@@ -181,6 +195,8 @@ interface UndoData {
   copied: Record<string, [unknown, unknown]>;
   categorySource: string | null;
   ruleId: string | null;
+  /** Apple Pay tap matched to installment 1 of n: its installments before the match. */
+  installmentsBefore?: number;
 }
 
 /** The history shows the latest changes first, and those happen on the legs. */
@@ -213,7 +229,12 @@ async function linkLeg(db: Db, leg: LegFull, candidate: Transaction, by: MatchOr
   if (Object.keys(copied).length) {
     await db.transaction.update({ where: { id: t.id }, data: { ...data, userLockedFields: [...locked, ...Object.keys(copied)] } });
   }
-  const undoData: UndoData = { copied, categorySource: t.categorySource, ruleId: t.ruleId };
+  const installments = tapInstallments(leg, t);
+  if (installments) {
+    // The tap was a purchase in installments: the entry becomes one, and undoing goes back.
+    await db.pendingEntry.update({ where: { id: entry.id }, data: { installments } });
+  }
+  const undoData: UndoData = { copied, categorySource: t.categorySource, ruleId: t.ruleId, ...(installments ? { installmentsBefore: 1 } : {}) };
   await db.pendingLeg.update({
     where: { id: leg.id },
     data: { status: 'MATCHED', transactionId: t.id, matchedBy: by, closedAt: new Date(), undoData: undoData as unknown as Prisma.InputJsonValue },
@@ -230,12 +251,17 @@ async function linkLeg(db: Db, leg: LegFull, candidate: Transaction, by: MatchOr
 
 /** Opens a leg again. If its deadline already passed, it goes to the next notice. */
 async function reopenLeg(db: Db, leg: LegFull): Promise<void> {
+  const undo = leg.undoData as unknown as UndoData | null;
   await db.pendingLeg.update({
     where: { id: leg.id },
     data: { status: 'OPEN', transactionId: null, matchedBy: null, closedAt: null, undoData: Prisma.DbNull, expirySeenAt: null },
   });
+  const data: Prisma.PendingEntryUpdateInput = {};
   const reviewMonth = reopenedReviewMonth(leg.entry.reviewMonth);
-  if (reviewMonth !== leg.entry.reviewMonth) await db.pendingEntry.update({ where: { id: leg.entryId }, data: { reviewMonth } });
+  if (reviewMonth !== leg.entry.reviewMonth) data.reviewMonth = reviewMonth;
+  if (leg.entry.expiredBy) data.expiredBy = null;
+  if (undo?.installmentsBefore) data.installments = undo.installmentsBefore;
+  if (Object.keys(data).length) await db.pendingEntry.update({ where: { id: leg.entryId }, data });
 }
 
 /** Gives the transaction back what the match changed, except what the owner edited since. */

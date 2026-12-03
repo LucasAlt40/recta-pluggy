@@ -8,7 +8,7 @@ import { billWindowFor } from './bills.js';
 import { categoryNameOf, requireCategoryByName } from './categories.js';
 import { monthKey, today, toYmd } from './dates.js';
 import { dec, num, type Money } from './money.js';
-import { isPastDeadline, keptReviewMonth, reopenedReviewMonth } from './pending.js';
+import { isMaybeDeclined, isPastDeadline, keptReviewMonth, reopenedReviewMonth } from './pending.js';
 import { alreadyArrived, linkManually, reject, reopenLeg, runPendingMatching, touchEntry } from './pending-match.js';
 import { upcomingBills } from './position.js';
 
@@ -240,6 +240,11 @@ function shapeEntry(e: EntryFull) {
   return {
     id: e.id,
     kind: e.kind,
+    origin: e.origin,
+    /** Apple Pay tap the bank has not sent after a week: maybe the purchase was declined. */
+    maybeDeclined: e.legs.some((l) => l.status === 'OPEN') && isMaybeDeclined(e),
+    /** EXPIRED legs: NOT_ARRIVED (Apple Pay never sent by the bank) or the monthly deadline. */
+    expiredBy: e.expiredBy,
     date: toYmd(e.date),
     amount: num(e.amount),
     installments: e.installments,
