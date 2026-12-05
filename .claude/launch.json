@@ -47,6 +47,15 @@
         "--strictPort"
       ],
       "port": 5174
+    },
+    {
+      "name": "demo",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "HOST=0.0.0.0 DATABASE_URL=postgresql://recta:recta@localhost:5432/recta_demo WEB_DIST_DIR=../web/dist PORT=3200 SYNC_ENABLED=false LOG_LEVEL=warn npm run dev -w apps/api"
+      ],
+      "port": 3200
     }
   ]
 }

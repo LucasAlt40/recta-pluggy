@@ -39,6 +39,9 @@ export async function importInvestments(pluggy: PluggyClient, connection: Connec
     if (!(error instanceof PluggyError) || (error.status !== 404 && error.status !== 403)) counters.investmentErrors += 1;
     return counters;
   }
+  // An empty answer is more likely a provider hiccup than every position closing at once
+  // (withdrawn positions keep coming back with TOTAL_WITHDRAWAL), so it changes nothing.
+  if (list.length === 0) return counters;
   const day = today();
   await prisma.$transaction(
     async (db) => {

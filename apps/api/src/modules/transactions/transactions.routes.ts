@@ -23,6 +23,7 @@ import {
   payBill,
   updateProviderTransaction,
   runInTransaction,
+  LONG_TX_TIMEOUT_MS,
   updateTransaction,
   type Direction,
 } from '../../ledger/transactions.js';
@@ -283,7 +284,7 @@ export async function transactionRoutes(app: FastifyInstance) {
         // Same merchant corrected to the same category again → learn a rule.
         const rule = input.categoryName ? await learnFromCorrection(db, transactionId) : null;
         return { updated: row, learned: rule };
-      });
+      }, LONG_TX_TIMEOUT_MS);
       return {
         success: true,
         data: (await toApiTransactions(prisma, [updated]))[0],

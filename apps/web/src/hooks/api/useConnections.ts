@@ -74,16 +74,22 @@ export function useAddConnection() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (itemId: string) =>
-      (await apiClient.post<{ connectionId: string; result: { outcome: SyncOutcome } }>('/connections', { itemId })).data!,
+      (await apiClient.post<{ connectionId: string; result: { outcome: SyncOutcome } }>('/connections', { itemId }, SYNC_REQUEST)).data!,
     onSuccess: () => invalidateAll(queryClient),
   });
 }
+
+/**
+ * A sync answers only when it ends: a first import on a Raspberry Pi takes minutes, and the
+ * default 30 s would report a failure while the server goes on importing.
+ */
+const SYNC_REQUEST = { timeout: 10 * 60_000 };
 
 export function useSyncConnection() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (connectionId: string) =>
-      (await apiClient.post<{ outcome: SyncOutcome }>(`/connections/${connectionId}/sync`, {})).data!,
+      (await apiClient.post<{ outcome: SyncOutcome }>(`/connections/${connectionId}/sync`, {}, SYNC_REQUEST)).data!,
     onSettled: () => invalidateAll(queryClient),
   });
 }

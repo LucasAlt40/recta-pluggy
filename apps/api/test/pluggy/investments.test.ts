@@ -62,15 +62,26 @@ describe('investimentos', () => {
 
   it('posição que some do banco fica inativa e sai do patrimônio e da evolução', async () => {
     const cdb = investment(ITEM, { balance: 1000 });
-    pluggy.investments.set(ITEM, [cdb]);
+    const fundo = investment(ITEM, { name: 'FUNDO Y', type: 'MUTUAL_FUND', balance: 200 });
+    pluggy.investments.set(ITEM, [cdb, fundo]);
     await sync();
-    expect((await netWorth(prisma)).groups.INVESTMENTS).toBe(1000);
-    pluggy.investments.set(ITEM, []);
+    expect((await netWorth(prisma)).groups.INVESTMENTS).toBe(1200);
+    pluggy.investments.set(ITEM, [fundo]);
     await sync();
-    expect((await netWorth(prisma)).groups.INVESTMENTS).toBe(0);
+    expect((await netWorth(prisma)).groups.INVESTMENTS).toBe(200);
     expect(await prisma.investment.findUniqueOrThrow({ where: { pluggyInvestmentId: cdb.id } })).toMatchObject({ isActive: false });
     const history = await netWorthHistory(prisma);
-    expect(history[history.length - 1].total).toBe(500);
+    expect(history[history.length - 1].total).toBe(700);
+  });
+
+  it('lista vazia da Pluggy (falha momentânea) não zera as posições', async () => {
+    const cdb = investment(ITEM, { balance: 1000 });
+    pluggy.investments.set(ITEM, [cdb]);
+    await sync();
+    pluggy.investments.set(ITEM, []);
+    await sync();
+    expect((await netWorth(prisma)).groups.INVESTMENTS).toBe(1000);
+    expect(await prisma.investment.findUniqueOrThrow({ where: { pluggyInvestmentId: cdb.id } })).toMatchObject({ isActive: true });
   });
 
   it('instituição sem investimentos (404) não quebra a sincronização', async () => {

@@ -6,7 +6,7 @@ import { BadRequestError, NotFoundError } from '../../shared/errors/index.js';
 import { calendarDate, categoryNameInput, nonZeroMoney } from '../../shared/http.js';
 import { HOUSEHOLD_ID, toApiTransactions } from '../../ledger/api-shape.js';
 import { categoryNameOf, requireCategoryByName } from '../../ledger/categories.js';
-import { addDays, addMonths, today } from '../../ledger/dates.js';
+import { addDays, addMonths, today, toYmd } from '../../ledger/dates.js';
 import { dec, num } from '../../ledger/money.js';
 import { classify, createEntry, runInTransaction } from '../../ledger/transactions.js';
 
@@ -24,6 +24,22 @@ export function nextOccurrence(date: Date, f: RecurrenceFrequency): Date {
       return addMonths(date, 1);
     case 'YEARLY':
       return addMonths(date, 12);
+  }
+}
+
+/** k-th occurrence counted from `anchor` (monthly ones keep the anchor's day: 31/01 → 28/02 → 31/03). */
+function occurrence(anchor: Date, f: RecurrenceFrequency, k: number): Date {
+  switch (f) {
+    case 'DAILY':
+      return addDays(anchor, k);
+    case 'WEEKLY':
+      return addDays(anchor, 7 * k);
+    case 'BIWEEKLY':
+      return addDays(anchor, 14 * k);
+    case 'MONTHLY':
+      return addMonths(anchor, k);
+    case 'YEARLY':
+      return addMonths(anchor, 12 * k);
   }
 }
 
@@ -72,6 +88,45 @@ export async function recurringTransactionRoutes(app: FastifyInstance) {
   app.get('/due', async () => {
     const rows = await prisma.recurringRule.findMany({ where: { isActive: true, nextDate: { lte: today() } }, include: { category: true } });
     return { success: true, data: rows.map(toApi) };
+  });
+
+  // Future occurrences of the active rules (read-only, never touch balances). Used by the
+  // "Futuras" tab of the transactions page; `isNext` marks the one POST /:id/execute launches.
+  app.get('/projections', async (request) => {
+    const { from, to } = z.object({ from: calendarDate, to: calendarDate }).parse(request.query);
+    if (to < from) throw new BadRequestError('to must not be before from');
+    if (to.getTime() - from.getTime() > 400 * 86_400_000) throw new BadRequestError('Range is limited to 400 days');
+    const rows = await prisma.recurringRule.findMany({
+      where: { isActive: true, nextDate: { lte: to } },
+      include: { category: true, account: { select: { id: true, name: true, type: true } } },
+      orderBy: { nextDate: 'asc' },
+    });
+    const out = [];
+    for (const r of rows) {
+      const anchor = r.nextDate;
+      for (let k = 0; k < 500; k += 1) {
+        const date = occurrence(anchor, r.frequency, k);
+        if (date > to || (r.endDate && date > r.endDate)) break;
+        if (date < from) continue;
+        const ymd = toYmd(date);
+        out.push({
+          id: `${r.id}:${ymd}`,
+          projected: true as const,
+          isNext: k === 0,
+          recurringTransactionId: r.id,
+          date: ymd,
+          type: num(r.amount) > 0 ? ('INCOME' as const) : ('EXPENSE' as const),
+          amount: Math.abs(num(r.amount)),
+          categoryName: categoryNameOf(r.category),
+          description: r.description,
+          accountId: r.accountId,
+          account: r.account,
+          frequency: r.frequency,
+        });
+      }
+    }
+    out.sort((a, b) => a.date.localeCompare(b.date));
+    return { success: true, data: out };
   });
 
   app.get('/:recurringId', async (request) => {

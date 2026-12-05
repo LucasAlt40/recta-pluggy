@@ -18,11 +18,11 @@ import { PendingNotice } from '../pending/PendingNotice';
 import { TransactionType } from '../../lib/enums';
 import { formatRemaining } from '../session/SessionTimer';
 import type { Transaction } from '../../types';
-import { plural } from '../../utils/format';
+import { formatCurrency, plural } from '../../utils/format';
 import { pendingTitle } from '../../utils/pending';
 import { useToastContext } from '../../context/ToastContext';
 
-const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const brl = (v: number) => formatCurrency(v, 'BRL');
 
 const SNOOZE_KEY = 'recta-inbox-snoozed';
 

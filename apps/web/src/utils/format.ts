@@ -1,8 +1,20 @@
 import { CurrencyCode, DEFAULT_CURRENCY, CURRENCIES } from '../context/CurrencyContext';
+import { MASK, valuesHidden } from '../lib/hideValues';
 
 // Type guard to check if a string is a valid CurrencyCode
 const isValidCurrencyCode = (code: string | undefined): code is CurrencyCode => {
   return !!code && code in CURRENCIES;
+};
+
+/** "R$ ••••": the currency symbol with the amount hidden (Ocultar valores). */
+export const maskedCurrency = (currency?: CurrencyCode | string): string => {
+  const code = isValidCurrencyCode(currency) ? currency : DEFAULT_CURRENCY;
+  const info = CURRENCIES[code];
+  const symbol =
+    new Intl.NumberFormat(info.locale, { style: 'currency', currency: info.code })
+      .formatToParts(0)
+      .find((p) => p.type === 'currency')?.value ?? info.code;
+  return `${symbol}\u00a0${MASK}`;
 };
 
 // Função auxiliar para formatar moeda (usa moeda do contexto ou padrão)
@@ -10,6 +22,7 @@ const isValidCurrencyCode = (code: string | undefined): code is CurrencyCode => 
 export const formatCurrency = (value: number | null | undefined, currency?: CurrencyCode | string): string => {
   // Tratar valores inválidos (NaN, null, undefined)
   if (value === null || value === undefined || isNaN(value)) {
+    if (valuesHidden()) return maskedCurrency('BRL');
     return new Intl.NumberFormat('pt-BR', {
       style: 'currency',
       currency: 'BRL',
@@ -21,6 +34,7 @@ export const formatCurrency = (value: number | null | undefined, currency?: Curr
   // Validate currency code, fallback to default if invalid
   const validCurrency = isValidCurrencyCode(currency) ? currency : DEFAULT_CURRENCY;
   const currencyInfo = CURRENCIES[validCurrency];
+  if (valuesHidden()) return maskedCurrency(validCurrency);
   return new Intl.NumberFormat(currencyInfo.locale, {
     style: 'currency',
     currency: currencyInfo.code,
@@ -135,6 +149,7 @@ export const plural = (count: number, one: string, many: string): string => `${c
 
 /** Chart axis label: "12 mil" instead of "12000". */
 export const axisMoney = (v: number): string => {
+  if (valuesHidden()) return v === 0 ? '0' : '•••';
   const a = Math.abs(v);
   if (a >= 10_000) return `${Math.round(v / 1000)} mil`;
   if (a >= 1000) return `${(v / 1000).toFixed(1).replace('.', ',').replace(',0', '')} mil`;

@@ -1,3 +1,4 @@
+import { downloadCsv, csvMoney, type CsvCell } from '../utils/csv';
 import { axisMoney } from '../utils/format';
 import type { ApiTransaction } from '../utils/apiTransaction';
 import { useState, useMemo, useCallback } from 'react';
@@ -40,16 +41,18 @@ const Reports = () => {
   const [selectedYear, setSelectedYear] = useState<number>(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState<Date>(startOfMonth(new Date()));
 
-  // Calcular range de datas baseado no tipo de relatório
+  // Range loaded for the report: the chosen period plus what the comparisons read
+  // (monthly: the 5 months before, for the previous month and the 6-month trends;
+  // yearly: the year before, for the comparison with the previous year).
   const dateRange = useMemo(() => {
     if (reportType === 'mensal') {
       return {
-        startDate: startOfMonth(selectedMonth),
+        startDate: startOfMonth(subMonths(selectedMonth, 5)),
         endDate: endOfMonth(selectedMonth),
       };
     } else {
       return {
-        startDate: startOfYear(new Date(selectedYear, 0, 1)),
+        startDate: startOfYear(new Date(selectedYear - 1, 0, 1)),
         endDate: endOfYear(new Date(selectedYear, 11, 31)),
       };
     }
@@ -248,7 +251,7 @@ const Reports = () => {
   const previousPeriodData = useMemo(() => {
     if (reportType === 'mensal') {
       const previousMonth = subMonths(selectedMonth, 1);
-      return getTransactionsByMonth(transactions, previousMonth);
+      return getTransactionsByMonth(transactions, previousMonth).filter(t => !isInvoicePayment(t));
     } else {
       const previousYear = selectedYear - 1;
       const start = startOfYear(new Date(previousYear, 0, 1));
@@ -256,7 +259,7 @@ const Reports = () => {
       return transactions.filter(t => {
         if (!t.date) return false;
         const transactionDate = typeof t.date === 'string' ? new Date(t.date) : t.date;
-        return transactionDate >= start && transactionDate <= end;
+        return transactionDate >= start && transactionDate <= end && !isInvoicePayment(t);
       });
     }
   }, [reportType, selectedMonth, selectedYear, transactions]);
@@ -290,12 +293,15 @@ const Reports = () => {
   // Calcular média mensal (para relatório anual)
   const monthlyAverage = useMemo(() => {
     if (reportType === 'mensal') return null;
+    // Current year: only the months that already started; past years: 12.
+    const now = new Date();
+    const months = selectedYear === now.getFullYear() ? now.getMonth() + 1 : selectedYear > now.getFullYear() ? 1 : 12;
     return {
-      income: totalIncome / 12,
-      expense: totalExpense / 12,
-      balance: balance / 12,
+      income: totalIncome / months,
+      expense: totalExpense / months,
+      balance: balance / months,
     };
-  }, [reportType, totalIncome, totalExpense, balance]);
+  }, [reportType, selectedYear, totalIncome, totalExpense, balance]);
 
   // Média histórica: os 6 meses anteriores ao mês escolhido, calculada no servidor (M8).
   const { data: historicalAverageData } = useHistoricalAverage(format(selectedMonth, 'yyyy-MM'), reportType === 'mensal');
@@ -485,47 +491,33 @@ const Reports = () => {
         exportedAt: new Date().toISOString(),
       };
 
-      // Criar CSV
-      const csvRows: string[] = [];
-      csvRows.push(t.reportFinancialReport);
-      csvRows.push(`Tipo: ${reportType === 'mensal' ? t.reportTypeMonthly : t.reportTypeYearly}`);
-      csvRows.push(`Período: ${reportData.period}`);
-      csvRows.push('');
-      csvRows.push(t.reportSummary);
-      csvRows.push(`${t.reportTotalIncome},${formatCurrency(totalIncome, baseCurrency)}`);
-      csvRows.push(`${t.reportTotalExpense},${formatCurrency(totalExpense, baseCurrency)}`);
-      csvRows.push(`${t.reportBalance},${formatCurrency(balance, baseCurrency)}`);
-      csvRows.push(`${t.reportSavingsRate},${savingsRate.toFixed(2)}%`);
-      csvRows.push('');
-      csvRows.push(t.reportCategories);
-      csvRows.push(`${t.category},${t.totalIncome},${t.totalExpense},${t.balance},% ${t.totalIncome},% ${t.totalExpense}`);
-      categoryData.forEach(cat => {
-        // Calcular porcentagem de receita sobre o total de receita
-        const incomePercentage = totalIncome > 0 && cat.receita > 0 
-          ? (cat.receita / totalIncome) * 100 
-          : 0;
-        
-        // Calcular porcentagem de despesa sobre o total de despesa
-        const expensePercentage = totalExpense > 0 && cat.despesa > 0 
-          ? (cat.despesa / totalExpense) * 100 
-          : 0;
-        
-        csvRows.push(`${resolveCategoryName(cat.name)},${formatCurrency(cat.receita, baseCurrency)},${formatCurrency(cat.despesa, baseCurrency)},${formatCurrency(cat.total, baseCurrency)},${incomePercentage > 0 ? `${incomePercentage.toFixed(2)}%` : '-'},${expensePercentage > 0 ? `${expensePercentage.toFixed(2)}%` : '-'}`);
-      });
-
-      const csvContent = csvRows.join('\n');
-      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-      const link = document.createElement('a');
-      const url = URL.createObjectURL(blob);
-      link.setAttribute('href', url);
-      link.setAttribute('download', `relatorio_${reportType}_${reportType === 'mensal' ? format(selectedMonth, 'yyyy-MM') : selectedYear}.csv`);
-      link.style.visibility = 'hidden';
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
+      // CSV: plain numbers (formatCurrency groups with a comma and hides values in "Ocultar valores")
+      const pct = (part: number, total: number) => (total > 0 && part > 0 ? csvMoney((part / total) * 100) : null);
+      const rows: CsvCell[][] = [
+        [t.reportFinancialReport],
+        ['Tipo', reportType === 'mensal' ? t.reportTypeMonthly : t.reportTypeYearly],
+        ['Período', reportData.period],
+        [],
+        [t.reportSummary],
+        [t.reportTotalIncome, csvMoney(totalIncome)],
+        [t.reportTotalExpense, csvMoney(totalExpense)],
+        [t.reportBalance, csvMoney(balance)],
+        [`${t.reportSavingsRate} (%)`, csvMoney(savingsRate)],
+        [],
+        [t.reportCategories],
+        [t.category, t.totalIncome, t.totalExpense, t.balance, `% ${t.totalIncome}`, `% ${t.totalExpense}`],
+        ...categoryData.map((cat) => [
+          resolveCategoryName(cat.name),
+          csvMoney(cat.receita),
+          csvMoney(cat.despesa),
+          csvMoney(cat.total),
+          pct(cat.receita, totalIncome),
+          pct(cat.despesa, totalExpense),
+        ]),
+      ];
+      downloadCsv(`relatorio_${reportType}_${reportType === 'mensal' ? format(selectedMonth, 'yyyy-MM') : selectedYear}.csv`, rows);
     };
-  }, [reportType, selectedMonth, selectedYear, totalIncome, totalExpense, balance, savingsRate, categoryData, monthlyComparison, monthlyData, insights, baseCurrency, t.reportFinancialReport, t.reportTypeMonthly, t.reportTypeYearly, t.reportSummary, t.reportTotalIncome, t.reportTotalExpense, t.reportBalance, t.reportSavingsRate, t.reportCategories, t.category, t.totalIncome, t.totalExpense, t.balance]);
+  }, [reportType, selectedMonth, selectedYear, totalIncome, totalExpense, balance, savingsRate, categoryData, monthlyComparison, monthlyData, insights, resolveCategoryName, t.reportFinancialReport, t.reportTypeMonthly, t.reportTypeYearly, t.reportSummary, t.reportTotalIncome, t.reportTotalExpense, t.reportBalance, t.reportSavingsRate, t.reportCategories, t.category, t.totalIncome, t.totalExpense, t.balance]);
 
   if (loading) {
     return <ReportsSkeleton />;

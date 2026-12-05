@@ -1,3 +1,4 @@
+import { downloadCsv, csvMoney, type CsvCell } from '../utils/csv';
 import { createContext, useContext, useMemo, useCallback, useEffect, ReactNode } from 'react';
 import { useAuth } from './AuthContext';
 import { useDefaultHousehold } from '../hooks/useDefaultHousehold';
@@ -983,31 +984,21 @@ export const TransactionsProvider = ({ children }: TransactionsProviderProps) =>
         .filter((tr): tr is Transaction => tr !== null);
     }
 
-    const headers = [t.date, t.description, t.type, t.category, t.amount, t.account];
-    const rows = toExport.map(transaction => [
-      transaction.date.toLocaleDateString(),
-      transaction.description,
-      transaction.type === TransactionType.INCOME ? t.income : t.expense,
-      transaction.category || t.noCategory,
-      transaction.amount.toFixed(2),
-      transaction.accountId ? accounts.find(a => a.id === transaction.accountId)?.name || '' : '',
-    ]);
+    const typeLabel = (type: TransactionType) =>
+      type === TransactionType.INCOME ? t.income : type === TransactionType.EXPENSE ? t.expense : t.transfer;
+    const rows: CsvCell[][] = [
+      [t.date, t.description, t.type, t.category, t.amount, t.account],
+      ...toExport.map(transaction => [
+        formatDateForAPI(transaction.date),
+        transaction.description,
+        typeLabel(transaction.type),
+        transaction.category || t.noCategory,
+        csvMoney(transaction.amount),
+        transaction.accountId ? accounts.find(a => a.id === transaction.accountId)?.name || '' : '',
+      ]),
+    ];
+    downloadCsv(`transacoes_${formatDateForAPI(new Date())}.csv`, rows);
 
-    const csvContent = [
-      headers.join(','),
-      ...rows.map(row => row.map(cell => `"${cell}"`).join(','))
-    ].join('\n');
-
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const link = document.createElement('a');
-    const url = URL.createObjectURL(blob);
-    link.setAttribute('href', url);
-    link.setAttribute('download', `transacoes_${formatDateForAPI(new Date())}.csv`);
-    link.style.visibility = 'hidden';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    
     analyticsHelpers.logTransactionExported();
   }, [transactions, accounts, t, custom]);
 

@@ -33,6 +33,31 @@ beforeEach(async () => {
 });
 
 describe('contrato da API', () => {
+  it('includeInactive=false não traz contas inativas; true traz', async () => {
+    const a = (await call('POST', '/accounts', { name: 'Conta A', type: 'CHECKING', balance: 0 })).body.data;
+    await call('POST', '/accounts', { name: 'Conta B', type: 'CHECKING', balance: 0 });
+    await prisma.account.update({ where: { id: a.id }, data: { isActive: false } });
+    const names = async (q: string) => (await call('GET', `/accounts${q}`)).body.data.accounts.map((x: { name: string }) => x.name).sort();
+    expect(await names('')).toEqual(['Conta B']);
+    expect(await names('?includeInactive=false')).toEqual(['Conta B']);
+    expect(await names('?includeInactive=true')).toEqual(['Conta A', 'Conta B']);
+  });
+
+  it('projeções das recorrências: datas no intervalo, a próxima marcada, fim respeitado', async () => {
+    const acc = (await call('POST', '/accounts', { name: 'Conta', type: 'CHECKING', balance: 0 })).body.data;
+    await call('POST', '/recurring-transactions', { accountId: acc.id, categoryName: 'SALARY', amount: 3000, description: 'Salário', frequency: 'MONTHLY', startDate: '2026-01-31' });
+    await call('POST', '/recurring-transactions', { accountId: acc.id, categoryName: 'OTHER_EXPENSES', amount: 50, frequency: 'WEEKLY', startDate: '2026-02-01', endDate: '2026-02-15' });
+    await call('POST', '/recurring-transactions', { accountId: acc.id, categoryName: 'OTHER_EXPENSES', amount: 10, frequency: 'DAILY', startDate: '2026-02-01', isActive: false });
+    const res = await call('GET', '/recurring-transactions/projections?from=2026-02-01&to=2026-04-30');
+    expect(res.status).toBe(200);
+    const rows = res.body.data as { date: string; type: string; amount: number; isNext: boolean; description: string | null }[];
+    expect(rows.filter((r) => r.type === 'INCOME').map((r) => r.date)).toEqual(['2026-02-28', '2026-03-31', '2026-04-30']);
+    expect(rows.filter((r) => r.type === 'EXPENSE').map((r) => r.date)).toEqual(['2026-02-01', '2026-02-08', '2026-02-15']);
+    expect(rows.find((r) => r.date === '2026-02-01')).toMatchObject({ isNext: true, amount: 50 });
+    expect(rows.find((r) => r.date === '2026-02-28')).toMatchObject({ isNext: false, amount: 3000, description: 'Salário' });
+    expect((await call('GET', '/recurring-transactions/projections?from=2026-01-01&to=2028-01-01')).status).toBe(400);
+  });
+
   it('fluxo completo: contas, compra no cartão, transferência, fatura e resumo', async () => {
     const checking = (await call('POST', '/accounts', { name: 'Itaú', type: 'CHECKING', balance: 1000, householdId: 'ignorado' })).body.data;
     const card = (await call('POST', '/accounts', { name: 'Nubank', type: 'CREDIT', balance: 0, creditLimit: 5000, closingDay: 10, dueDay: 17 })).body.data;

@@ -5,7 +5,7 @@ import { Sparkles } from 'lucide-react';
 import { Button, Modal, MoneyText } from '../ui';
 import { apiClient } from '../../utils/api';
 import { useToastContext } from '../../context/ToastContext';
-import { plural } from '../../utils/format';
+import { formatCurrency, plural } from '../../utils/format';
 
 interface Suggestion {
   categoryName: string;
@@ -100,7 +100,7 @@ export function SuggestBudgets({ month }: { month: string }) {
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-[15px] font-medium text-content">{s.name}</span>
                       <span className="text-[12px] text-content-tertiary">
-                        média {s.average.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}/mês
+                        média {formatCurrency(s.average, 'BRL')}/mês
                       </span>
                     </span>
                     <MoneyText value={s.suggested} size="sm" />

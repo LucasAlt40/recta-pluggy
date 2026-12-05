@@ -12,13 +12,148 @@ Controle financeiro pessoal, para uma pessoa só, alimentado pelo Meu Pluggy. Mo
 | `apps/web` | Frontend (React, Vite, Tailwind) |
 | `deploy`, `docs` | Instalação em um Raspberry Pi |
 
-## O que muda em relação ao original
+## O que mudei para atender às minhas necessidades
 
-- Uso por uma pessoa só: sem cadastro, Firebase ou grupos familiares. O acesso usa uma senha e sessão em cookie.
-- Importação automática de contas, cartões, faturas e investimentos pelo Meu Pluggy (Open Finance).
-- Backend com novo modelo de dados e regras para faturas, parcelas, estornos e transferências entre contas próprias.
-- Regras de categorização, recorrências, previsão de saldo, insights e patrimônio (bens e financiamentos).
-- Backend e frontend em um só repositório, com Docker e guia de instalação em um Raspberry Pi.
+O Recta original é um produto multiusuário, com cadastro, grupos familiares e lançamentos digitados à mão.
+Eu queria outra coisa: um app **só meu**, rodando **na minha casa**, que lesse sozinho o que os bancos
+mandam pelo Open Finance e me dissesse quanto vai sobrar no fim do mês. Abaixo está tudo o que mudei,
+agrupado por assunto.
+
+### 1. Uma pessoa só, uma senha só
+
+- Saíram cadastro, login com Firebase, convites, grupos familiares (`householdId`), indicações,
+  feedback e assinatura/pagamento do original.
+- O acesso é uma senha única guardada como hash scrypt. A sessão fica em cookie `HttpOnly` e
+  `SameSite=Strict`, dura 30 minutos e **não** é renovada pelo uso: quando acaba, a tela trava e pede a
+  senha de novo sem perder o que estava aberto. O cabeçalho mostra o tempo restante.
+- Depois de 5 senhas erradas, cada tentativa espera 30 s, dobrando até 15 min (gravado no banco, sobrevive a reinício).
+- Toda rota de escrita exige o cabeçalho `X-Requested-With` (proteção contra CSRF).
+- A senha é definida por linha de comando (`npm run set-password`); trocar a senha derruba todas as sessões.
+
+### 2. Dados vindos do banco, não digitados
+
+- Integração com o **Meu Pluggy** (gratuito, uso pessoal): cadastro o ID de cada conexão em **Conexões**
+  e o Recta importa contas, saldos, cartões, faturas, transações e investimentos.
+- Sem webhooks: o Recta consulta a Pluggy a cada 3 horas, ao iniciar e ao entrar no app, e só reimporta
+  quando a Pluggy tem dados mais novos. Cada tentativa vira um registro de sincronização visível na tela.
+- Importação idempotente: rodar de novo não duplica nada. Refazer uma conexão no Meu Pluggy (item novo)
+  reaproveita as contas e o histórico.
+- O que vem do banco (valor, data, conta, descrição) não pode ser editado; eu só classifico
+  (categoria, Família, observações, como conta). Apagar uma transação do banco só a esconde.
+- Lançamento manual em conta do Open Finance é recusado (o banco já manda os movimentos).
+- Contas e cartões manuais continuam existindo para o que não está no Open Finance.
+
+### 3. Modelo de dados novo e regras de dinheiro
+
+- Backend reescrito com um esquema novo (sem migração de dados do original): valores com sinal em
+  `Decimal`, datas de calendário sem fuso (o bug de uma compra no dia do fechamento cair em duas faturas
+  não existe mais) e um registro de auditoria de cada alteração.
+- **Cartão de crédito**: a compra conta como gasto **na data da compra**; o pagamento da fatura não é
+  gasto, é uma transferência (`CARD_BILL_PAYMENT`). Faturas vêm do banco quando ele informa e são
+  estimadas quando não informa.
+- **Ligações automáticas** depois de cada sincronização: pagamento de fatura na conta ↔ crédito no cartão,
+  transferência entre minhas contas (saída ↔ entrada), e estorno ↔ compra original (o estorno herda a
+  categoria e abate o gasto certo). Ligações feitas por mim nunca são desfeitas pelo app.
+- Cartões que dividem o mesmo limite (titular e adicional) são tratados como um limite só.
+- Parcelas: planos de parcelamento com as parcelas futuras em cada fatura.
+- Tirei as "alocações" do original; recorrências manuais viraram **previsões**.
+
+### 4. Organização automática
+
+- **Regras de categorização** por descrição (e faixa de valor), com prioridade. Quando corrijo a categoria
+  do mesmo comerciante duas vezes, o app **aprende uma regra** e a aplica ao passado e ao futuro. Cada
+  transação mostra de onde veio a categoria (banco, regra, aprendida ou eu).
+- **"Novas transações"**: caixa de entrada com o que chegou desde a última vez, para classificar rápido.
+- **"Pendências"**: o que o app não conseguiu resolver sozinho (ligações duvidosas, diferenças entre o
+  saldo do banco e os movimentos importados, fatura do banco ≠ compras na fatura).
+- **Séries recorrentes** encontradas no histórico (assinaturas, salário, contas fixas), com aviso de
+  aumento de preço.
+- **Insights**: gasto fora do normal por categoria, assinatura que subiu, possível cobrança duplicada,
+  compromissos fixos acima da renda, renda que parou de chegar. Os importantes viram notificação.
+
+### 5. Saber quanto vai sobrar
+
+- Tela inicial reorganizada para celular: saldo nos bancos primeiro, depois contas, cartões, dívidas a
+  vencer, valores a receber e calendário de gastos.
+- **Projeção de caixa** dia a dia até o fim do mês e do mês seguinte: faturas a pagar, parcelas,
+  financiamentos, recorrentes e minhas previsões.
+- **Patrimônio**: saldos + investimentos + bens manuais (ex.: carro, com avaliações) − dívida dos cartões
+  − financiamentos. Financiamento com parcela fixa reconhece sozinho os pagamentos pela descrição e
+  calcula multa e juros quando atrasa.
+- **Investimentos** importados do banco, com histórico diário. A "aplicação automática" da conta corrente
+  não é contada duas vezes.
+- **Fatura fechada em destaque**: selo de status (aberta, fechada, paga em parte, paga, vencida), aviso com
+  fechamento, valor e vencimento, totais da fatura separados (parcelas, compras à vista, estornos, crédito
+  da fatura anterior) e um separador por dia na lista.
+
+### 6. Lançamentos pendentes (o que ainda não caiu)
+
+A Pluggy atualiza uma vez por dia, então registro na hora o que já gastei e ainda não apareceu:
+
+- Despesas, receitas, compras parceladas, transferências entre contas e pagamentos de fatura, com data de hoje ou anterior.
+- Quando o banco manda a transação de mesmo valor, o pendente dá baixa sozinho; valor diferente só é sugerido.
+- Pendentes **nunca** alteram os números do banco nem os relatórios; a home mostra o saldo do banco e o saldo esperado.
+- Do último dia do mês ao dia 5 o app pergunta o que ficou sem resposta ("Ainda não caiu", "Já caiu",
+  "Remover"); o que sobra é limpo no dia 6.
+
+### 7. Apple Pay pelo Atalhos do iPhone
+
+- A automação "Transação" do app Atalhos manda cada aproximação para `POST /api/wallet/apple-pay`
+  (campos `valor`, `estabelecimento`, `cartao`), com um token gerado em **Configurações > Apple Pay**.
+- Cada aproximação vira um pendente, que dá baixa quando o banco manda a compra. O horário de chegada é o
+  horário da compra.
+- Duplicata (mesmo cartão, valor e comerciante em 10 minutos) é ignorada. Sem retorno do banco em 7 dias
+  aparece "talvez recusada"; em 15 dias é limpa (só se o banco já mandou dados depois).
+- Aproximações que não dá para lançar (cartão desconhecido, sem valor, moeda estrangeira) esperam por mim em Configurações.
+
+### 8. Meus gastos × gastos da família
+
+Parte das compras nos meus cartões é de pessoas da família. Para separar:
+
+- Etiqueta **Família** em qualquer transação (e em regras).
+- **Cartão da família**: um cartão inteiro conta como Família, e ainda posso marcar uma compra dele como "Meu".
+  Desligar devolve as compras para Meus, menos as marcadas à mão ou por regra.
+- Seletor **Meus · Família · Tudo** no topo da tela inicial (começa em Meus). Faturas, projeção, gastos do
+  mês, calendário e parcelas seguem o modo. O dinheiro em caixa é o mesmo nos três.
+
+### 9. Privacidade na tela
+
+- Botão de olho em todas as páginas: **Ocultar valores** troca todos os valores por `R$ ••••`, como nos
+  apps de banco (gráficos inclusos). A escolha fica guardada no aparelho.
+- `npm run demo:seed -w apps/api` cria um banco de **demonstração** com dados inventados (o nome do banco
+  precisa conter `demo`), para mostrar o app sem expor finanças reais.
+
+### 10. Rodar em casa (Raspberry Pi)
+
+- Backend e frontend num só repositório (monorepo npm) e num só processo em produção (a API serve o app).
+- Imagem Docker arm64 gerada no computador (`npm run release`) e só executada no Pi; scripts de
+  atualização com volta atrás, backup diário com rotação, restauração e verificação, e envio opcional
+  do backup cifrado (age + rclone). Guia completo em [docs/DEPLOY-PI.md](docs/DEPLOY-PI.md).
+- App instalável (PWA) com layout corrigido para celular; o service worker não guarda mais HTML como JS
+  (causa de tela em branco).
+- Feito para acesso pela rede privada (por exemplo, Tailscale); portas publicadas só em `127.0.0.1`.
+
+### 11. Qualidade
+
+- Testes automatizados com Vitest contra um Postgres real (320 testes): sincronização com uma Pluggy
+  falsa, regras, faturas, ligações, pendentes, Apple Pay, posição e contrato da API usada pelo frontend.
+- Tudo em português do Brasil na interface; o frontend manteve as traduções do original.
+
+### Correções da revisão antes de abrir o código
+
+- Uma resposta vazia da Pluggy para investimentos (falha momentânea) não zera mais as posições do patrimônio.
+- Nova rota `GET /recurring-transactions/projections`: a aba "Transações futuras" chamava uma rota que não existia.
+- `GET /accounts?includeInactive=false` trazia contas inativas (o texto "false" era lido como verdadeiro).
+- CSV de transações e de relatórios: aspas e vírgulas não quebram mais colunas, valores saem como número
+  (antes o relatório saía "R$ 1.234,56" e, com "Ocultar valores" ligado, "R$ ••••"), proteção contra
+  fórmulas e acentos corretos no Excel.
+- Relatórios: o anual agora compara com o ano anterior (que não era carregado), as tendências de 6 meses
+  passaram a ter dados, o pagamento de fatura deixou de entrar no período de comparação, e a média mensal
+  do ano corrente divide só pelos meses que já começaram.
+- Sincronização manual e cadastro de conexão esperam até 10 minutos (antes a tela dava erro aos 30 s
+  enquanto o servidor seguia importando).
+- Aprender regra e detectar séries podem levar até 2 minutos no Pi (antes abortavam aos 20 s).
+- Removidos scripts do `package.json` que apontavam para arquivos que não existem mais.
 
 ## Requisitos
 

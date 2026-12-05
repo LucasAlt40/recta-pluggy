@@ -1,42 +1,14 @@
-import { createContext, useContext, useState, useEffect, ReactNode, useCallback, useMemo } from 'react';
+import { useCallback, useSyncExternalStore, ReactNode } from 'react';
+import { setValuesHidden, subscribeValuesHidden, valuesHidden } from '../lib/hideValues';
 
-interface DemoBlurContextType {
-  isBlurred: boolean;
-  toggleBlur: () => void;
-}
-
-const DemoBlurContext = createContext<DemoBlurContextType | undefined>(undefined);
-
-export const DemoBlurProvider = ({ children }: { children: ReactNode }) => {
-  const [isBlurred, setIsBlurred] = useState<boolean>(() => {
-    // Load from localStorage on mount
-    const saved = localStorage.getItem('demo-blur-enabled');
-    return saved === 'true';
-  });
-
-  useEffect(() => {
-    // Save to localStorage when it changes
-    localStorage.setItem('demo-blur-enabled', isBlurred.toString());
-  }, [isBlurred]);
-
-  const toggleBlur = useCallback(() => {
-    setIsBlurred((prev) => !prev);
-  }, []);
-
-  const value = useMemo(() => ({ isBlurred, toggleBlur }), [isBlurred, toggleBlur]);
-
-  return (
-    <DemoBlurContext.Provider value={value}>
-      {children}
-    </DemoBlurContext.Provider>
-  );
-};
+/**
+ * Hide values (eye button). The state lives in lib/hideValues so formatCurrency can mask amounts
+ * everywhere; this hook lets components re-render when it changes.
+ */
+export const DemoBlurProvider = ({ children }: { children: ReactNode }) => <>{children}</>;
 
 export const useDemoBlur = () => {
-  const context = useContext(DemoBlurContext);
-  if (context === undefined) {
-    throw new Error('useDemoBlur must be used within a DemoBlurProvider');
-  }
-  return context;
+  const isBlurred = useSyncExternalStore(subscribeValuesHidden, valuesHidden, () => false);
+  const toggleBlur = useCallback(() => setValuesHidden(!valuesHidden()), []);
+  return { isBlurred, toggleBlur };
 };
-

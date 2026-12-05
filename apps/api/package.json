@@ -9,20 +9,18 @@
     "prebuild": "npm run db:generate",
     "build": "npm run db:generate && tsc",
     "start": "node dist/index.js",
-    "cron:process-recurrences": "node dist/jobs/processRecurrences.js",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:push": "prisma db push",
     "db:studio": "prisma studio",
     "db:deploy": "prisma migrate deploy",
-    "db:resolve": "tsx src/shared/db/resolve-migration-cli.ts",
-    "script:recompute-balances": "tsx src/scripts/recompute-account-balances-safe.ts",
     "lint": "eslint src --ext .ts",
     "typecheck": "tsc --noEmit",
     "test": "TZ=America/Sao_Paulo vitest run",
     "test:watch": "TZ=America/Sao_Paulo vitest",
     "set-password": "tsx src/scripts/set-password.ts",
-    "pluggy:sandbox-item": "tsx src/scripts/pluggy-sandbox-item.ts"
+    "pluggy:sandbox-item": "tsx src/scripts/pluggy-sandbox-item.ts",
+    "demo:seed": "tsx src/scripts/demo-seed.ts"
   },
   "dependencies": {
     "@fastify/cookie": "^9.4.0",

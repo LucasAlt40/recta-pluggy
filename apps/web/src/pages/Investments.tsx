@@ -5,7 +5,7 @@ import { ptBR } from 'date-fns/locale/pt-BR';
 import { LineChart, Info } from 'lucide-react';
 import { PageHeader } from '../components/PageHeader';
 import { Badge, Card, EmptyState, MoneyText, Switch } from '../components/ui';
-import { parseDateFromAPI } from '../utils/format';
+import { formatCurrency, parseDateFromAPI } from '../utils/format';
 import { useInvestments, useToggleInvestment, type InvestmentPosition } from '../hooks/api/useInvestments';
 
 const TYPE_LABEL: Record<string, string> = {
@@ -50,8 +50,8 @@ function Row({ p }: { p: InvestmentPosition }) {
         <p className="text-[13px] text-content-secondary">{details}</p>
         {p.amountOriginal != null && p.isActive && (
           <p className="text-[12px] text-content-tertiary">
-            Aplicado {p.amountOriginal.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
-            {p.amountProfit != null ? ` · rendimento ${p.amountProfit.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}` : ''}
+            Aplicado {formatCurrency(p.amountOriginal, 'BRL')}
+            {p.amountProfit != null ? ` · rendimento ${formatCurrency(p.amountProfit, 'BRL')}` : ''}
           </p>
         )}
       </div>
@@ -93,7 +93,7 @@ const Investments = () => {
             <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>
               Aplicação automática do banco já está no saldo das contas (não soma de novo):{' '}
-              {automatic.map((a) => `${a.name} ${a.amount.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}`).join(' · ')}.
+              {automatic.map((a) => `${a.name} ${formatCurrency(a.amount, 'BRL')}`).join(' · ')}.
             </span>
           </p>
         )}

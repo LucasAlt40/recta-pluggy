@@ -386,6 +386,9 @@ export async function ignoreProviderTransaction(db: Db, id: string): Promise<Tra
   return updateProviderTransaction(db, id, { nature: 'IGNORED' });
 }
 
-export function runInTransaction<T>(fn: (db: Db) => Promise<T>): Promise<T> {
-  return prisma.$transaction(fn, { timeout: 20_000 });
+/** Steps that walk the whole history (learning a rule, detecting series) need more on a Pi 3. */
+export const LONG_TX_TIMEOUT_MS = 2 * 60_000;
+
+export function runInTransaction<T>(fn: (db: Db) => Promise<T>, timeout = 20_000): Promise<T> {
+  return prisma.$transaction(fn, { timeout });
 }

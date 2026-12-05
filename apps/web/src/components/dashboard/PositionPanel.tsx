@@ -9,7 +9,7 @@ import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale/pt-BR';
 import { AlertTriangle, Car, CheckCircle2, ChevronDown, Landmark, RefreshCw, Users } from 'lucide-react';
 import { Badge, Card, MoneyText, Skeleton } from '../ui';
-import { parseDateFromAPI } from '../../utils/format';
+import { formatCurrency, parseDateFromAPI } from '../../utils/format';
 import { usePosition, type AssetGroup, type ConnectionFreshness, type Position } from '../../hooks/api/usePosition';
 import { useProjection, type Projection } from '../../hooks/api/useRecurringSeries';
 import { plural } from '../../utils/format';
@@ -294,7 +294,7 @@ function FamilyProjectionCard({ p }: { p: Projection }) {
 
 function FinancingCard({ data }: { data: Position }) {
   if (!data.financings.length) return null;
-  const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+  const brl = (v: number) => formatCurrency(v, 'BRL');
   return (
     <Card padding="lg">
       <p className="text-[15px] font-semibold text-content">Financiamentos</p>

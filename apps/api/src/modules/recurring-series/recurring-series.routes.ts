@@ -7,7 +7,7 @@ import { audit } from '../../ledger/audit.js';
 import { toApiTransactions } from '../../ledger/api-shape.js';
 import { dec } from '../../ledger/money.js';
 import { detectRecurring, seriesToApi } from '../../ledger/recurring.js';
-import { runInTransaction } from '../../ledger/transactions.js';
+import { runInTransaction, LONG_TX_TIMEOUT_MS } from '../../ledger/transactions.js';
 
 export async function recurringSeriesRoutes(app: FastifyInstance) {
   app.get('/', async () => {
@@ -23,7 +23,7 @@ export async function recurringSeriesRoutes(app: FastifyInstance) {
 
   /** Re-detects from the stored history (the sync does this too). */
   app.post('/detect', async () => {
-    const counters = await runInTransaction((db) => detectRecurring(db));
+    const counters = await runInTransaction((db) => detectRecurring(db), LONG_TX_TIMEOUT_MS);
     return { success: true, data: counters };
   });
 

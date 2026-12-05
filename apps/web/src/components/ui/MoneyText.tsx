@@ -32,7 +32,7 @@ const sizes = {
 /**
  * Money as in the apps (iOS `MoneyText`): rounded tabular digits, user's currency, sign and
  * semantic color. The sign is always in the text, so meaning never depends on color alone.
- * Honors the demo blur.
+ * Honors "Ocultar valores" (shows R$ •••• with no sign).
  */
 /** Eases from the previous value to `target` in ~0.6s. */
 const useCountUp = (target: number, enabled: boolean): number => {
@@ -69,10 +69,10 @@ export const MoneyText = ({ value, currency, sign = 'auto', tone = 'neutral', si
   const { isBlurred } = useDemoBlur();
   const amount = useCountUp(value ?? 0, animate);
   const formatted = formatCurrency(Math.abs(amount), currency ?? baseCurrency);
-  const prefix = sign === 'none' ? '' : amount < 0 ? '-' : sign === 'always' && amount > 0 ? '+' : '';
+  const prefix = isBlurred || sign === 'none' ? '' : amount < 0 ? '-' : sign === 'always' && amount > 0 ? '+' : '';
   const color = tone === 'semantic' ? (amount > 0 ? 'text-positive' : amount < 0 ? 'text-negative' : 'text-content') : undefined;
   return (
-    <span className={cn('font-rounded tabular-nums whitespace-nowrap', sizes[size], color, isBlurred && 'demo-blur', className)}>
+    <span className={cn('font-rounded tabular-nums whitespace-nowrap', sizes[size], color, className)}>
       {prefix}
       {formatted}
     </span>

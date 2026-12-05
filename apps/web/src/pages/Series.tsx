@@ -6,12 +6,12 @@ import { Check, EyeOff, RefreshCw, TrendingUp, Undo2, Pencil, Repeat } from 'luc
 import { PageHeader } from '../components/PageHeader';
 import { Badge, Button, Card, EmptyState, IconButton, MoneyText, SegmentedControl } from '../components/ui';
 import { useToastContext } from '../context/ToastContext';
-import { parseDateFromAPI } from '../utils/format';
+import { formatCurrency, parseDateFromAPI } from '../utils/format';
 import { useDetectSeries, useRecurringSeries, useUpdateSeries, type RecurringSeries } from '../hooks/api/useRecurringSeries';
 import { plural } from '../utils/format';
 
 const fmt = (ymd: string | null) => (ymd ? format(parseDateFromAPI(ymd), "dd 'de' MMM", { locale: ptBR }) : '');
-const brl = (v: number) => v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const brl = (v: number) => formatCurrency(v, 'BRL');
 
 const GROUPS: Array<{ kind: RecurringSeries['kind']; title: string; hint: string }> = [
   { kind: 'INCOME', title: 'Receitas', hint: 'Entram todo mês' },

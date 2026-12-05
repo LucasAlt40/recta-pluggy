@@ -26,7 +26,10 @@ import {
   ClipboardCheck,
   ChevronLeft,
   ChevronRight,
+  Eye,
+  EyeOff,
 } from "lucide-react";
+import { useDemoBlur } from "../context/DemoBlurContext";
 import { useState, useCallback } from "react";
 import RectaMark from "./RectaMark";
 import { useUser } from "../hooks/api/useUsers";
@@ -232,6 +235,7 @@ const Layout = () => {
 
             <div className="flex min-w-0 items-center gap-1 sm:gap-2">
               <SyncHeader />
+              <HideValuesButton />
               <SessionTimer />
             </div>
           </div>
@@ -254,7 +258,7 @@ const Layout = () => {
         {/* Page Content */}
         <main id="main-content" className="flex-1 min-h-0 overflow-y-auto overscroll-contain" role="main">
           <div className="max-w-7xl mx-auto pt-4 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] xl:py-8 px-4 sm:px-6 xl:px-8">
-            <Outlet />
+            <HideValuesOutlet />
           </div>
         </main>
 
@@ -301,3 +305,30 @@ const Layout = () => {
 };
 
 export default Layout;
+
+/** Eye button in the top bar (every page): hides amounts as "R$ ••••", like bank apps. */
+function HideValuesButton() {
+  const { t } = useI18n();
+  const { isBlurred, toggleBlur } = useDemoBlur();
+  return (
+    <button
+      type="button"
+      onClick={toggleBlur}
+      aria-label={isBlurred ? t.showValues : t.hideValues}
+      aria-pressed={isBlurred}
+      title={isBlurred ? t.showValues : t.hideValues}
+      className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg text-content-secondary hover:bg-surface-sunken hover:text-content transition-colors"
+    >
+      {isBlurred ? <EyeOff className="h-5 w-5" aria-hidden="true" /> : <Eye className="h-5 w-5" aria-hidden="true" />}
+    </button>
+  );
+}
+
+/**
+ * Plain helpers (formatCurrency) read the hide-values flag when they run, so the page is
+ * re-mounted when it changes. Data comes from the query cache, so nothing is fetched again.
+ */
+function HideValuesOutlet() {
+  const { isBlurred } = useDemoBlur();
+  return <Outlet key={isBlurred ? 'hidden' : 'shown'} />;
+}

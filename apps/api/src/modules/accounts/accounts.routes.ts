@@ -75,7 +75,7 @@ const OPEN_FINANCE_READ_ONLY = 'Esta conta vem do Open Finance e não pode ser e
 
 export async function accountRoutes(app: FastifyInstance) {
   app.get('/', async (request) => {
-    const { includeInactive } = z.object({ includeInactive: z.coerce.boolean().default(false) }).parse(request.query);
+    const { includeInactive } = z.object({ includeInactive: z.enum(['true', 'false']).default('false').transform((v) => v === 'true') }).parse(request.query);
     const accounts = await shapeAll(includeInactive);
     const totals = new Map<string, number>();
     for (const a of accounts) {
@@ -87,7 +87,7 @@ export async function accountRoutes(app: FastifyInstance) {
   });
 
   app.get('/available', async (request) => {
-    const { includeInactive } = z.object({ includeInactive: z.coerce.boolean().default(false) }).parse(request.query);
+    const { includeInactive } = z.object({ includeInactive: z.enum(['true', 'false']).default('false').transform((v) => v === 'true') }).parse(request.query);
     return { success: true, data: { accounts: await shapeAll(includeInactive), hasPersonalAccounts: false } };
   });
 
