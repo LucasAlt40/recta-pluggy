@@ -12,6 +12,31 @@ Controle financeiro pessoal, para uma pessoa só, alimentado pelo Meu Pluggy. Mo
 | `apps/web` | Frontend (React, Vite, Tailwind) |
 | `deploy`, `docs` | Instalação em um Raspberry Pi |
 
+## Telas
+
+Imagens no tamanho de celular, tiradas do banco de demonstração (`npm run demo:seed -w apps/api`).
+**Todos os nomes, bancos e valores são inventados.**
+
+| Acesso com uma senha | Início (Meus) | Início (Família) |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/login.png" alt="Acesso com uma senha" width="240"> | <img src="docs/screenshots/inicio.png" alt="Início (Meus)" width="240"> | <img src="docs/screenshots/inicio-familia.png" alt="Início (Família)" width="240"> |
+
+| Faturas e dívidas a vencer | Gastos por dia | Ocultar valores |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/inicio-cartoes.png" alt="Faturas e dívidas a vencer" width="240"> | <img src="docs/screenshots/inicio-calendario.png" alt="Gastos por dia" width="240"> | <img src="docs/screenshots/valores-ocultos.png" alt="Ocultar valores" width="240"> |
+
+| Cartões | Fatura fechada | Contas |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/cartoes.png" alt="Cartões" width="240"> | <img src="docs/screenshots/cartoes-2.png" alt="Fatura fechada" width="240"> | <img src="docs/screenshots/contas.png" alt="Contas" width="240"> |
+
+| Transações | Transações futuras | Relatórios |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/transacoes.png" alt="Transações" width="240"> | <img src="docs/screenshots/transacoes-futuras.png" alt="Transações futuras" width="240"> | <img src="docs/screenshots/relatorios-2.png" alt="Relatórios" width="240"> |
+
+| Bens e dívidas | Metas |
+|:---:|:---:|
+| <img src="docs/screenshots/patrimonio.png" alt="Bens e dívidas" width="240"> | <img src="docs/screenshots/metas.png" alt="Metas" width="240"> |
+
 ## O que mudei para atender às minhas necessidades
 
 O Recta original é um produto multiusuário, com cadastro, grupos familiares e lançamentos digitados à mão.
