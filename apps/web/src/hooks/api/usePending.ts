@@ -121,8 +121,7 @@ export type PendingAction =
   | { type: 'create'; input: PendingInput; requestKey: string; links: Array<{ accountId: string; transactionId: string }>; notThese: string[] }
   | { type: 'update'; id: string; input: PendingInput }
   | { type: 'keep' | 'remove' | 'restore'; id: string }
-  | { type: 'settle'; id: string; legId?: string }
-  | { type: 'bulk'; action: 'keep' | 'settle' | 'remove'; ids: string[] }
+  | { type: 'bulk'; action: 'keep' | 'remove'; ids: string[] }
   | { type: 'link' | 'reject'; legId: string; transactionId: string }
   | { type: 'unlink'; legId: string }
   | { type: 'ackExpired' };
@@ -142,8 +141,6 @@ function run(a: PendingAction) {
       return apiClient.post(`/pending/legs/${a.legId}/unlink`, {});
     case 'ackExpired':
       return apiClient.post('/pending/expired/ack', {});
-    case 'settle':
-      return apiClient.post(`/pending/${a.id}/settle`, { legId: a.legId });
     default:
       return apiClient.post(`/pending/${a.id}/${a.type}`, {});
   }

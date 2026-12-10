@@ -12,10 +12,9 @@ import { usePending, usePendingAction, usePendingStatus } from '../../hooks/api/
 import { parseDateFromAPI, plural } from '../../utils/format';
 import { PendingItem } from './PendingItem';
 
-type Bulk = 'keep' | 'settle' | 'remove';
+type Bulk = 'keep' | 'remove';
 const BULK: Record<Bulk, { label: string; confirm: string }> = {
   keep: { label: 'Nenhum caiu', confirm: 'Manter todos pendentes até o próximo aviso?' },
-  settle: { label: 'Todos caíram', confirm: 'Dar baixa em todos, sem ligar a transações?' },
   remove: { label: 'Remover todos', confirm: 'Remover todos? Dá para restaurar no histórico.' },
 };
 

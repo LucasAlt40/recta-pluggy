@@ -118,8 +118,9 @@ A Pluggy atualiza uma vez por dia, então registro na hora o que já gastei e ai
 - Despesas, receitas, compras parceladas, transferências entre contas e pagamentos de fatura, com data de hoje ou anterior.
 - Quando o banco manda a transação de mesmo valor, o pendente dá baixa sozinho; valor diferente só é sugerido.
 - Pendentes **nunca** alteram os números do banco nem os relatórios; a home mostra o saldo do banco e o saldo esperado.
-- Do último dia do mês ao dia 5 o app pergunta o que ficou sem resposta ("Ainda não caiu", "Já caiu",
+- Do último dia do mês ao dia 5 o app pergunta o que ficou sem resposta ("Ainda não caiu" ou
   "Remover"); o que sobra é limpo no dia 6.
+- Baixa só com transação do banco: automática ou escolhida em "Ligar à transação".
 
 ### 7. Apple Pay pelo Atalhos do iPhone
 

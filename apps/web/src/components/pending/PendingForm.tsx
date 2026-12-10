@@ -349,7 +349,7 @@ export function PendingForm({ draft, entry, onClose, onManual }: Props) {
           {isRefund && <p className="text-[13px] text-content-secondary">No cartão, receita é um estorno: diminui a fatura e devolve o limite.</p>}
           {noPurchases && (
             <p className="text-[13px] text-content-secondary">
-              O banco não envia as compras deste cartão. Quando a dívida dele já incluir esta compra, use "Já caiu".
+              O banco não envia as compras deste cartão. Quando a dívida dele já incluir esta compra, use "Remover" no pendente.
             </p>
           )}
           {short && (

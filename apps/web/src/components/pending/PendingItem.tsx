@@ -1,21 +1,21 @@
 /** One pending entry in a list: what it is, where each side stands and what can be done. */
 import { useState } from 'react';
 import { format } from 'date-fns';
-import { AlertTriangle, ArrowLeftRight, Check, CreditCard, Hourglass, Pencil, RotateCcw, Smartphone, Trash2, Undo2, type LucideIcon } from 'lucide-react';
+import { AlertTriangle, ArrowLeftRight, Check, CreditCard, Hourglass, Link2, Pencil, RotateCcw, Smartphone, Trash2, Undo2, type LucideIcon } from 'lucide-react';
 import { Badge, Button, MoneyText } from '../ui';
 import { useToastContext } from '../../context/ToastContext';
 import { usePendingAction, type PendingAction, type PendingEntry, type PendingLeg, type PendingSuggestion } from '../../hooks/api/usePending';
 import { parseDateFromAPI } from '../../utils/format';
 import { pendingTitle } from '../../utils/pending';
 import { usePendingUi } from './PendingProvider';
-import { SettleModal } from './SettleModal';
+import { LinkModal } from './LinkModal';
 
 const dayMonth = (ymd: string) => format(parseDateFromAPI(ymd), 'dd/MM');
 
 const LEG_STATUS: Record<PendingLeg['status'], string> = {
   OPEN: 'aguardando o banco',
   MATCHED: 'chegou do banco',
-  SETTLED: 'já caiu',
+  SETTLED: 'baixado sem transação',
   REMOVED: 'removido',
   EXPIRED: 'limpo pelo prazo',
 };
@@ -33,7 +33,7 @@ export function PendingItem({ entry, suggestions = [], review = false }: { entry
   const ui = usePendingUi();
   const action = usePendingAction();
   const { success, error } = useToastContext();
-  const [settling, setSettling] = useState(false);
+  const [linking, setLinking] = useState(false);
 
   const act = async (a: PendingAction, message: string) => {
     try {
@@ -123,8 +123,8 @@ export function PendingItem({ entry, suggestions = [], review = false }: { entry
         )}
         {isOpen && (
           <>
-            <Button size="sm" variant="tertiary" icon={Check} disabled={busy} onClick={() => setSettling(true)}>
-              Já caiu
+            <Button size="sm" variant="tertiary" icon={Link2} disabled={busy} onClick={() => setLinking(true)}>
+              Ligar à transação
             </Button>
             {entry.editable && !review && (
               <Button size="sm" variant="ghost" icon={Pencil} disabled={busy} onClick={() => ui.edit(entry)}>
@@ -148,7 +148,7 @@ export function PendingItem({ entry, suggestions = [], review = false }: { entry
             </Button>
           ))}
       </div>
-      {settling && <SettleModal entry={entry} onClose={() => setSettling(false)} />}
+      {linking && <LinkModal entry={entry} onClose={() => setLinking(false)} />}
     </li>
   );
 }
