@@ -9,7 +9,7 @@ import { prisma } from '../../shared/db/prisma.js';
 import { UnauthorizedError } from '../../shared/errors/index.js';
 import { positiveMoney } from '../../shared/http.js';
 import { dec } from '../../ledger/money.js';
-import { checkWalletToken, createWalletToken, ignoreTap, mapCard, receiveTap, resolveTap, revokeWalletToken, walletOverview } from '../../ledger/wallet.js';
+import { checkWalletToken, createWalletToken, ignoreTap, mapCard, markWalletSeen, receiveTap, resolveTap, revokeWalletToken, walletOverview } from '../../ledger/wallet.js';
 import { SYNC_TX_TIMEOUT_MS } from '../../sync/limits.js';
 import { serialized } from '../../sync/queue.js';
 
@@ -39,6 +39,12 @@ export async function walletRoutes(app: FastifyInstance): Promise<void> {
   });
 
   app.get('/', async () => ({ success: true, data: await walletOverview() }));
+
+  app.post('/seen', async (request) => {
+    const { until } = z.object({ until: z.string().datetime() }).parse(request.body);
+    await write((db) => markWalletSeen(db, new Date(until)));
+    return { success: true, data: { seen: true } };
+  });
 
   /** Shown once: only its hash is stored. A new one replaces the old. */
   app.post('/token', async (_request, reply) => reply.status(201).send({ success: true, data: { token: await createWalletToken() } }));

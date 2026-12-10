@@ -421,3 +421,41 @@ describe('o banco nunca mandou (provável recusa)', () => {
     expect((await legOf(id)).status).toBe('OPEN');
   });
 });
+
+describe('aviso de compras novas', () => {
+  const unseen = async () => (await call('GET', '/wallet')).body.data.unseen as Array<{ merchant: string; receivedAt: string }>;
+
+  it('mostra a compra que virou pendente até o dono marcar como vista; a seguinte volta a avisar', async () => {
+    await tap(compra());
+    await mapCard('Cartão Roxo', CARTAO);
+    await tap(compra({ estabelecimento: 'Mercado Lua' }));
+    const first = await unseen();
+    expect(first.map((t) => t.merchant)).toContain('Mercado Lua');
+
+    expect((await call('POST', '/wallet/seen', { until: first[0].receivedAt })).status).toBe(200);
+    expect(await unseen()).toHaveLength(0);
+
+    await new Promise((r) => setTimeout(r, 5));
+    await tap(compra({ estabelecimento: 'Posto Sol' }));
+    expect((await unseen()).map((t) => t.merchant)).toEqual(['Posto Sol']);
+  });
+
+  it('não avisa de compra com mais de 7 dias, nem de pendente removido', async () => {
+    await tap(compra());
+    await mapCard('Cartão Roxo', CARTAO);
+    const [row] = await unseen();
+    expect(row).toBeDefined();
+    await earlier(8 * 24 * 60);
+    expect(await unseen()).toHaveLength(0);
+
+    await tap(compra({ estabelecimento: 'Mercado Lua' }));
+    const entry = await prisma.walletTap.findFirstOrThrow({ where: { merchant: 'Mercado Lua' } });
+    await call('POST', `/pending/${entry.pendingEntryId}/remove`, {});
+    expect(await unseen()).toHaveLength(0);
+  });
+
+  it('exige sessão', async () => {
+    const res = await app.inject({ method: 'POST', url: '/api/wallet/seen', headers: { authorization: `Bearer ${token}`, 'x-requested-with': 'recta' }, payload: { until: new Date().toISOString() } });
+    expect(res.statusCode).toBe(401);
+  });
+});

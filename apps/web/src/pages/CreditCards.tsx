@@ -308,6 +308,20 @@ const CreditCards = () => {
     };
   }, [invoiceData, convertTransaction]);
 
+  // A credit that paid the previous bill (e.g. a refund) goes back to the limit: it is no discount on
+  // anyone's share of this bill. Taken from the owner's credits first, then the family's.
+  const shownSplit = useMemo(() => {
+    let rest = Math.max(0, invoiceStats.creditToPrevious);
+    const take = (p: { purchases: number; credits: number; count: number }) => {
+      const used = Math.min(p.credits, rest);
+      rest -= used;
+      return { ...p, credits: p.credits - used };
+    };
+    const mine = take(invoiceSplit.mine);
+    const family = take(invoiceSplit.family);
+    return { mine, family };
+  }, [invoiceSplit, invoiceStats.creditToPrevious]);
+
   // Where the selected bill stands, so a closed bill is impossible to miss (owner, 2026-12-02).
   // Dates come as UTC midnights: read the day and month straight from the string.
   const billState = useMemo(() => {
@@ -986,8 +1000,8 @@ const CreditCards = () => {
                       single={invoiceSplit.single}
                       installments={invoiceSplit.installments}
                       future={invoiceSplit.future}
-                      mine={invoiceSplit.mine}
-                      family={invoiceSplit.family}
+                      mine={shownSplit.mine}
+                      family={shownSplit.family}
                       previousBalance={invoiceStats.previousBalance}
                       payments={invoiceStats.incomes}
                       creditToPrevious={invoiceStats.creditToPrevious}

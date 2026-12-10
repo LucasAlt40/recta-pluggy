@@ -24,6 +24,8 @@ export interface WalletOverview {
   cards: Array<{ id: string; name: string; accountId: string | null; accountName: string | null; lastSeenAt: string }>;
   waiting: WalletTap[];
   recent: WalletTap[];
+  /** Became a pending entry since the owner last saw the purchases (newest first). */
+  unseen: WalletTap[];
 }
 
 export function useWallet() {
@@ -32,6 +34,8 @@ export function useWallet() {
     queryKey: ['wallet'],
     queryFn: async () => (await apiClient.get<WalletOverview>('/wallet')).data!,
     enabled: !!currentUser,
+    // A tap happens outside the app: read again every time the owner comes back to it.
+    refetchOnWindowFocus: 'always',
   });
 }
 
@@ -67,5 +71,14 @@ export function useWalletAction() {
   return useMutation({
     mutationFn: run,
     onSettled: () => queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] !== 'sync-status' }),
+  });
+}
+
+/** The owner saw the new purchases up to `until`. */
+export function useMarkWalletSeen() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (until: string) => apiClient.post('/wallet/seen', { until }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['wallet'] }),
   });
 }

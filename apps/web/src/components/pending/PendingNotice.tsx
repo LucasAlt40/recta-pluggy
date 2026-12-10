@@ -19,7 +19,7 @@ const BULK: Record<Bulk, { label: string; confirm: string }> = {
   remove: { label: 'Remover todos', confirm: 'Remover todos? Dá para restaurar no histórico.' },
 };
 
-export function PendingNotice({ blocked }: { blocked: boolean }) {
+export function PendingNotice({ blocked, onVisibleChange }: { blocked: boolean; onVisibleChange?: (visible: boolean) => void }) {
   const { status: session } = useAuth();
   const { data: status } = usePendingStatus();
   const { success, error } = useToastContext();
@@ -49,6 +49,7 @@ export function PendingNotice({ blocked }: { blocked: boolean }) {
   const visible = !blocked && !later && session === 'authenticated' && (showExpired || noticeIds.length > 0);
   const { data: open } = usePending('open', visible && !showExpired);
   const { data: history } = usePending('history', visible && showExpired);
+  useEffect(() => onVisibleChange?.(visible), [visible, onVisibleChange]);
 
   if (!visible) return null;
 

@@ -84,9 +84,9 @@ export interface TapResult {
 const MESSAGES: Record<WalletTap['status'], string> = {
   CREATED: 'Pendente criado.',
   DUPLICATE: 'Já recebido: esta compra já está no Recta.',
-  UNMAPPED_CARD: 'Cartão ainda não ligado a uma conta. Ligue em Configurações > Apple Pay.',
-  NO_AMOUNT: 'A Carteira não mandou o valor. Complete em Configurações > Apple Pay.',
-  FOREIGN: 'Compra em moeda estrangeira: confira em Configurações > Apple Pay.',
+  UNMAPPED_CARD: 'Cartão ainda não ligado a uma conta. Ligue na aba Apple Pay.',
+  NO_AMOUNT: 'A Carteira não mandou o valor. Complete na aba Apple Pay.',
+  FOREIGN: 'Compra em moeda estrangeira: confira na aba Apple Pay.',
   IGNORED: 'Ignorado.',
 };
 
@@ -247,8 +247,32 @@ export async function ignoreTap(db: Db, tapId: string): Promise<void> {
   await audit(db, { entity: 'wallet', entityId: tapId, action: 'update', diff: { status: [tap.status, 'IGNORED'] } });
 }
 
+/** How far back the notice looks: older purchases are not news (also the first time ever). */
+const NOTICE_DAYS = 7;
+const SEEN_SETTING_KEY = 'wallet_seen_at';
+
+/** Purchases that became a pending entry, still open, since the owner last said "seen". */
+async function unseenTaps() {
+  const row = await prisma.appSetting.findUnique({ where: { key: SEEN_SETTING_KEY } });
+  const floor = new Date(Date.now() - NOTICE_DAYS * 86_400_000);
+  const seen = row ? new Date(row.value) : floor;
+  return prisma.walletTap.findMany({
+    where: { status: 'CREATED', receivedAt: { gt: seen > floor ? seen : floor }, pendingEntry: { legs: { some: { status: 'OPEN' } } } },
+    include: { card: true },
+    orderBy: { receivedAt: 'desc' },
+  });
+}
+
+/** `until` is the newest purchase the owner was shown: one that arrives meanwhile stays new. Never goes back. */
+export async function markWalletSeen(db: Db, until: Date): Promise<void> {
+  const row = await db.appSetting.findUnique({ where: { key: SEEN_SETTING_KEY } });
+  if (row && new Date(row.value) >= until) return;
+  const value = until.toISOString();
+  await db.appSetting.upsert({ where: { key: SEEN_SETTING_KEY }, create: { key: SEEN_SETTING_KEY, value }, update: { value } });
+}
+
 export async function walletOverview() {
-  const [token, accounts, cards, waiting, recent] = await Promise.all([
+  const [token, accounts, cards, waiting, recent, unseen] = await Promise.all([
     walletTokenInfo(),
     prisma.account.findMany({
       where: { isActive: true, source: 'PLUGGY', type: { in: ['CHECKING', 'SAVINGS', 'CREDIT'] } },
@@ -258,6 +282,7 @@ export async function walletOverview() {
     prisma.walletCard.findMany({ include: { account: { select: { id: true, name: true, type: true } } }, orderBy: { lastSeenAt: 'desc' } }),
     prisma.walletTap.findMany({ where: { status: { in: WAITING } }, include: { card: true }, orderBy: { receivedAt: 'desc' } }),
     prisma.walletTap.findMany({ include: { card: true }, orderBy: { receivedAt: 'desc' }, take: 20 }),
+    unseenTaps(),
   ]);
   const shapeTap = (t: WalletTap & { card: WalletCard | null }) => ({
     id: t.id,
@@ -278,6 +303,7 @@ export async function walletOverview() {
     cards: cards.map((c) => ({ id: c.id, name: c.name, accountId: c.accountId, accountName: c.account?.name ?? null, lastSeenAt: c.lastSeenAt })),
     waiting: waiting.map(shapeTap),
     recent: recent.map(shapeTap),
+    unseen: unseen.map(shapeTap),
   };
 }
 

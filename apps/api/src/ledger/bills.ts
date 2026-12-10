@@ -139,6 +139,7 @@ export async function billTotals(db: Db, card: Pick<Account, 'id' | 'openingBala
   const owed: Money[] = [];
   const paid: Money[] = [];
   const carriedIn: Money[] = [];
+  const creditOnPrevious: Money[] = []; // per bill: credit that settled the previous bill instead of this one
   let carried = dec(card.openingBalance);
   let previousRemaining: Money | null = null;
   const nowMs = today().getTime();
@@ -146,9 +147,11 @@ export async function billTotals(db: Db, card: Pick<Account, 'id' | 'openingBala
     const debit = debits.get(b.id) ?? ZERO;
     const credit = credits.get(b.id) ?? ZERO;
     let applied = ZERO;
+    creditOnPrevious[i] = ZERO;
     if (i > 0 && previousRemaining && previousRemaining.gt(0)) {
       applied = previousRemaining.lt(credit) ? previousRemaining : credit;
       paid[i - 1] = paid[i - 1].add(applied);
+      creditOnPrevious[i] = applied;
       carried = owed[i - 1].sub(paid[i - 1]);
     }
     // What is left of the previous bill only moves into this one after its due date passes
@@ -176,7 +179,9 @@ export async function billTotals(db: Db, card: Pick<Account, 'id' | 'openingBala
   const ownCharges = (debits.get(bill.id) ?? ZERO).sub(credits.get(bill.id) ?? ZERO);
   const ownOwed = t >= 0 ? owed[t] : ownCharges;
   const ownPayments = t >= 0 ? paid[t] : ZERO;
-  const previousBalance = bill.providerTotal ? dec(bill.providerTotal).sub(ownCharges) : t >= 0 ? carriedIn[t] : ZERO;
+  // A credit that paid the previous bill never lowers this one, so it is not part of what the bank carried in.
+  const usedOnPrevious = t >= 0 ? creditOnPrevious[t] : ZERO;
+  const previousBalance = bill.providerTotal ? dec(bill.providerTotal).sub(ownCharges).sub(usedOnPrevious) : t >= 0 ? carriedIn[t] : ZERO;
   const due = ownOwed.sub(ownPayments);
   const total = due.isNegative() ? ZERO : due;
 

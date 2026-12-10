@@ -158,6 +158,26 @@ describe('faturas do banco', () => {
     expect(num((await billTotals(prisma, c, await billOf('nov-buy'))).owed)).toBe(250);
   });
 
+  it('fatura do banco: estorno que quitou a sobra da anterior não vira "saldo anterior" nem desconto', async () => {
+    pluggy.bills.set('card', [bill('b-oct', '2026-10-28', '2026-11-10', 1000), bill('b-nov', '2026-11-28', '2026-12-10', 600)]);
+    pluggy.transactions.set('card', [
+      pluggyTx('card', { id: 'buy-oct', amount: 1000, type: 'DEBIT', category: 'Shopping', date: at('2026-10-10'), creditCardMetadata: { billId: 'b-oct' } }),
+      pluggyTx('card', { id: 'pay', amount: -800, type: 'CREDIT', operationType: 'PAGAMENTO_FATURA', date: at('2026-11-02') }),
+      // Estorno de 200 depois do fechamento: o banco usa para quitar o que sobrou de outubro.
+      pluggyTx('card', { id: 'refund', amount: -200, type: 'CREDIT', category: 'Shopping', description: 'LOJA X', date: at('2026-11-03'), creditCardMetadata: { billId: 'b-nov' } }),
+      pluggyTx('card', { id: 'buy-nov', amount: 600, type: 'DEBIT', category: 'Groceries', date: at('2026-11-15'), creditCardMetadata: { billId: 'b-nov' } }),
+    ]);
+    await sync();
+    const c = await card();
+    const nov = await prisma.cardBill.findUniqueOrThrow({ where: { pluggyBillId: 'b-nov' } });
+    const totals = await billTotals(prisma, c, nov);
+    expect(num(totals.owed)).toBe(600);
+    expect(num(totals.previousBalance)).toBe(0); // não é um saldo anterior de +200
+    expect(num(totals.charges)).toBe(400); // compras 600 - estorno 200
+    // O que a fatura pede (600) = compras 600: o estorno de 200 foi para a fatura de outubro.
+    expect(num(totals.owed) - num(totals.previousBalance) - num(totals.charges)).toBe(200);
+  });
+
   it('pagou parte de fevereiro e o resto junto com março: as duas quitadas', async () => {
     pluggy.bills.set('card', [bill('b-feb', '2026-02-06', '2026-02-16', 500.3), bill('b-mar', '2026-03-06', '2026-03-16', 900.2)]);
     pluggy.transactions.set('card', [

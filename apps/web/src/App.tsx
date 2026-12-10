@@ -33,6 +33,7 @@ const Connections = lazy(() => import('./pages/Connections'));
 const Review = lazy(() => import('./pages/Review'));
 const Rules = lazy(() => import('./pages/Rules'));
 const Assets = lazy(() => import('./pages/Assets'));
+const ApplePay = lazy(() => import('./pages/ApplePay'));
 const Series = lazy(() => import('./pages/Series'));
 const Investments = lazy(() => import('./pages/Investments'));
 
@@ -184,6 +185,7 @@ function AppRoutes() {
               <Route path="assets" element={<Assets />} />
               <Route path="series" element={<Series />} />
               <Route path="investments" element={<Investments />} />
+              <Route path="apple-pay" element={<ApplePay />} />
               <Route path="settings" element={<Settings />} />
               {UiGallery && <Route path="dev/ui" element={<UiGallery />} />}
             </Route>

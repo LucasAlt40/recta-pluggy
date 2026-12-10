@@ -12,8 +12,8 @@ function WalletWaiting() {
   const n = data?.waiting.length ?? 0;
   if (!n) return null;
   return (
-    <Link to="/app/settings" className="mb-3 block rounded-xl bg-warning/10 px-3.5 py-2.5 text-[13px] font-medium text-warning hover:underline">
-      {n === 1 ? '1 compra do Apple Pay está' : `${n} compras do Apple Pay estão`} esperando você em Configurações.
+    <Link to="/app/apple-pay" className="mb-3 block rounded-xl bg-warning/10 px-3.5 py-2.5 text-[13px] font-medium text-warning hover:underline">
+      {n === 1 ? '1 compra do Apple Pay está' : `${n} compras do Apple Pay estão`} esperando você na aba Apple Pay.
     </Link>
   );
 }

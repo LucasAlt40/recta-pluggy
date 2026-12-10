@@ -15,6 +15,7 @@ import { useUpdateTransaction } from '../../hooks/api/useTransactions';
 import { useAckInbox, useCheckOnLogin, useInbox, useSyncStatus, type PendingMatch } from '../../hooks/api/useInbox';
 import { usePending, usePendingAction, type PendingEntry, type PendingSuggestion } from '../../hooks/api/usePending';
 import { PendingNotice } from '../pending/PendingNotice';
+import { ApplePayNotice } from '../wallet/ApplePayNotice';
 import { TransactionType } from '../../lib/enums';
 import { formatRemaining } from '../session/SessionTimer';
 import type { Transaction } from '../../types';
@@ -223,6 +224,7 @@ export function SyncHeader() {
   const { data: status } = useSyncStatus();
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [pendingNotice, setPendingNotice] = useState(false);
   const count = status?.newTransactions ?? 0;
 
   useEffect(() => {
@@ -302,7 +304,9 @@ export function SyncHeader() {
         )}
       </button>
       <NewTransactionsSheet open={open} onClose={close} />
-      <PendingNotice blocked={open} />
+      <PendingNotice blocked={open} onVisibleChange={setPendingNotice} />
+      {/* One window at a time: new transactions, then the deadline notice, then Apple Pay. */}
+      <ApplePayNotice blocked={!status || open || pendingNotice} />
     </>
   );
 }

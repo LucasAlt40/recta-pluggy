@@ -124,12 +124,12 @@ A Pluggy atualiza uma vez por dia, então registro na hora o que já gastei e ai
 ### 7. Apple Pay pelo Atalhos do iPhone
 
 - A automação "Transação" do app Atalhos manda cada aproximação para `POST /api/wallet/apple-pay`
-  (campos `valor`, `estabelecimento`, `cartao`), com um token gerado em **Configurações > Apple Pay**.
+  (campos `valor`, `estabelecimento`, `cartao`), com um token gerado na aba **Apple Pay**.
 - Cada aproximação vira um pendente, que dá baixa quando o banco manda a compra. O horário de chegada é o
   horário da compra.
 - Duplicata (mesmo cartão, valor e comerciante em 10 minutos) é ignorada. Sem retorno do banco em 7 dias
   aparece "talvez recusada"; em 15 dias é limpa (só se o banco já mandou dados depois).
-- Aproximações que não dá para lançar (cartão desconhecido, sem valor, moeda estrangeira) esperam por mim em Configurações.
+- Aproximações que não dá para lançar (cartão desconhecido, sem valor, moeda estrangeira) esperam por mim nessa aba, e ao abrir o app um aviso mostra as compras novas.
 
 ### 8. Meus gastos × gastos da família
 

@@ -18,6 +18,7 @@ import {
   PiggyBank,
   User,
   Settings,
+  Smartphone,
   Landmark,
   Wand2,
   LineChart,
@@ -65,6 +66,7 @@ const Layout = () => {
     { path: "/app", label: t.tabHome, icon: House },
     { path: "/app/transactions", label: t.transactions, icon: List },
     { path: "/app/review", label: "Pendências", icon: ClipboardCheck },
+    { path: "/app/apple-pay", label: "Apple Pay", icon: Smartphone },
     { path: "/app/accounts", label: t.accounts, icon: Wallet, section: "Dinheiro" },
     { path: "/app/credit-cards", label: `${t.creditCards}`, icon: CreditCard },
     { path: "/app/investments", label: "Investimentos", icon: LineChart },
@@ -85,6 +87,7 @@ const Layout = () => {
     { path: "/app/transactions", label: t.transactions, icon: List },
     { path: "/app/accounts", label: t.tabAccounts, icon: Wallet },
     { path: "/app/credit-cards", label: t.tabCards, icon: CreditCard },
+    { path: "/app/apple-pay", label: "Apple Pay", icon: Smartphone },
   ];
 
   const userName = displayName || "Você";
